@@ -21,10 +21,16 @@
   <header class="split">
     <div class="hz hz-main">
       <h1>Fly World Model</h1>
-      <div class="seg" id="src-mode" title="What the world model and brain panels show">
-        <button data-src="real" class="on">Real play</button>
-        <button data-src="dream">Imagination</button>
-      </div>
+      <!-- 실제 플레이 / 상상 전환 스위치는 없앴다: 왼쪽 그림에 두 길을 함께 그린다 (실제 = 검정, 상상 = 파랑) -->
+      <!-- 구조 선택 (오른쪽 Level과 같은 펼침 목록): DQN · h 없는 월드모델 · z 없는 월드모델 ·
+           지금 모델(fly-worldmodel = 월드모델 + 초파리 뇌) · 논문 DreamerV3. 비교 구조는 학습한 모델 없이 구조만 (explorer.js setArch) -->
+      <select id="arch" title="Model structure" aria-label="Model structure">
+        <option value="dqn">DQN</option>
+        <option value="noh">without h</option>
+        <option value="noz">without z</option>
+        <option value="full" selected>fly-worldmodel</option>
+        <option value="dv3">DreamerV3</option>
+      </select>
       <!-- 범례 창 (legend.js): 색 · 그림 기호 · 3D 뇌 · 게임 · 수식 기호 -->
       <button id="legend-btn" class="legend-btn" aria-haspopup="dialog" title="Colors, symbols and how to read each panel">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v6"/><path d="M12 7.6v.2"/></svg>Legend
@@ -65,7 +71,7 @@
       <div class="flow"><svg id="flow-svg" viewBox="0 0 370 476" role="img" aria-label="World model and fly brain layers with the senses and actions they exchange"></svg></div>
 
       <!-- 오른쪽 위: 월드모델 상세 화면 -->
-      <section class="panel half wm">
+      <section class="panel half wm eq-mode">
         <!-- 제목 없음: 칸 색(보라)과 왼쪽 틀이 월드모델임을 알려 줌 -->
           <div class="detail" id="wm-detail">
             <div class="view" id="wmv-statemap">
@@ -77,6 +83,7 @@
               </div>
             </div>
             <div class="view" id="wmv-layer" hidden>
+              <button class="xd-close" type="button" data-panel="wm" aria-label="Back to steps">✕</button>
               <!-- 제목 줄. Reward head일 때만 오른쪽 위에 예측 · 실제 보상 문구, 누르면 그 아래에 그래프 창 (explorer.js) -->
               <div class="xd-toprow" id="wml-top">
                 <div id="wml-head"></div>
@@ -90,6 +97,7 @@
               <!-- 수식 + 계산 그림: 단계를 넘길 때 옆으로 밀리는 부분 -->
               <div class="xd-slide" id="wml-slide">
                 <div id="wml-tex" class="xd-tex"></div>
+                <!-- 식을 누르면 아래에 행렬 연산 그림이 펼쳐지고, 다시 누르면 접힌다 (explorer.js toggleCalc) -->
                 <div class="xd-sec" id="wml-sec"></div>
                 <canvas id="wml-canvas"></canvas>
               </div>
@@ -103,9 +111,10 @@
       </section>
 
       <!-- 오른쪽 아래: 초파리 뇌 상세 화면 -->
-      <section class="panel half br">
+      <section class="panel half br eq-mode">
           <div class="detail" id="brain-detail">
-            <div class="view fill" id="brv-map">
+            <!-- 3D 뇌 활성 지도: 지금은 화면에서 뺐다(hidden). 코드는 남겨 둠 (main.js SHOW_BRAIN_MAP, brain.js) -->
+            <div class="view fill" id="brv-map" hidden>
               <div id="brain-view"><div id="tooltip"></div></div>
               <div class="brain-bar">
                 <div class="seg small" id="brain-mode">
@@ -114,7 +123,8 @@
                 </div>
               </div>
             </div>
-            <div class="view" id="brv-layer" hidden>
+            <div class="view" id="brv-layer">
+              <button class="xd-close" type="button" data-panel="br" aria-label="Back to steps">✕</button>
               <div id="brl-head"></div>
               <div id="brl-steps" class="xd-steps"></div>
               <div class="xd-slide" id="brl-slide">
@@ -174,7 +184,7 @@
         <h3>Colors</h3>
         <div id="lg-colors"></div>
       </section>
-      <section>
+      <section hidden>   <!-- 3D 뇌 지도를 화면에서 뺀 동안 숨김 -->
         <h3>3D brain map</h3>
         <div class="legend" id="legend"></div>
       </section>

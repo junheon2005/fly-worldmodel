@@ -202,14 +202,28 @@ main.explorer { grid-template-columns: 2fr 1fr; }
 #flow-svg g.dim.off { opacity: .14; }
 #flow-svg g.dim:hover { opacity: .85; filter: none; }
 #flow-svg g.dim.off:hover { opacity: .45; }
-/* 고른 칸과 이어진 화살표: 점선이 화살표 방향으로 흐른다 */
-#flow-svg path.moving { stroke-dasharray: 7 5; animation: flow-dash .6s linear infinite; }
-@keyframes flow-dash { to { stroke-dashoffset: -12; } }
-@media (prefers-reduced-motion: reduce) { #flow-svg path.moving { animation: none; } }
-/* 화살표 설명: 보이지 않는 굵은 선(.arr-hit)이나 옆 글자에 마우스를 올리면 화살표가 굵어지고 이름 · 차원 수 창이 뜬다 */
-#flow-svg path.arr-hit { fill: none; stroke: transparent; stroke-width: 12; pointer-events: stroke; cursor: help; }
+/* 값이 흐르는 길 (explorer.js ribbon): 같은 굵기의 실선. t−1 값(.prev)은 속이 빈 선(마스크).
+   고른 칸과 이어진 길(.on)은 점선이 되어 흐름 방향으로 움직이고, 이어지지 않은 길(.fade)은 흐리게 */
+#flow-svg .rib, #flow-svg text.arr-lab { transition: opacity .25s; }
+/* without h_t 전환 중: 칸이 옮겨 가는 동안 길과 그 이름은 숨겼다가 다시 나타난다 */
+#flow-svg.moving-boxes .rib, #flow-svg.moving-boxes text.arr-lab { opacity: 0; transition: none; }
+/* DQN 구조(.left.single): 뇌가 없으므로 오른쪽도 상세 칸 하나 (위 칸이 두 줄을 다 씀). 뇌 칸이 돌아오면 서서히 나타남 */
+.explorer .left.single > .half.wm { grid-row: 1 / span 2; --sec: #5b6472; --sec-line: rgba(91, 100, 114, .2); }
+.explorer .left.single > .half.br { display: none; }
+.explorer .left > .half.br { animation: half-in .45s ease; }
+@keyframes half-in { from { opacity: 0; } to { opacity: 1; } }
+#flow-svg .rib .rb { stroke-linecap: butt; stroke-opacity: .78; transition: stroke-opacity .12s; }
+#flow-svg .rib.prev .rb { stroke-opacity: .7; }
+/* --o: 점선 무늬를 길 끝에 맞추는 값 (explorer.js alignDash). 합쳐진 뒤 겹치는 두 길의 점선이 한 줄처럼 움직이게 */
+#flow-svg .rib.on .rb { stroke-dasharray: 7 4; stroke-dashoffset: var(--o, 0px); animation: flow-dash .7s linear infinite; }
+@keyframes flow-dash { to { stroke-dashoffset: calc(var(--o, 0px) - 11px); } }
+@media (prefers-reduced-motion: reduce) { #flow-svg .rib.on .rb { animation: none; } }
+#flow-svg .rib.fade, #flow-svg text.arr-lab.fade { display: none; }   /* 고른 칸과 이어지지 않은 길 · 이름은 숨김 */
+/* 길 설명: 길(넓은 투명 선 .arr-hit 포함)이나 옆 글자에 마우스를 올리면 길이 진해지고 이름 · 차원 수 창이 뜬다 */
+#flow-svg path.arr-hit { fill: none; stroke: transparent; pointer-events: stroke; cursor: help; }
 #flow-svg text.arr-lab { cursor: help; }
-#flow-svg path.arr-hov { stroke-width: 3px; }
+#flow-svg .rib.hov { opacity: 1; }
+#flow-svg .rib.hov .rb { stroke-opacity: 1; }
 .flow-tip { position: fixed; z-index: 60; pointer-events: none; max-width: 280px; padding: 6px 9px; border-radius: 6px;
   background: #fff; border: 1px solid #c9ced6; box-shadow: 0 3px 10px rgba(20, 24, 31, .14);
   font: 12.5px/1.4 "Segoe UI", system-ui, sans-serif; color: #232831; }
@@ -271,8 +285,7 @@ main.explorer { grid-template-columns: 2fr 1fr; }
 /* 계산 화면의 세 구역: 단계 구조 · 식 · 행렬 계산. 단계 구조에만 작은 제목(Steps), 구역 사이에 가는 줄.
    간격은 margin이 아니라 padding으로 (그림 자리 계산이 높이에 포함하도록) */
 .explorer .half.wm { --sec: #5d55b8; --sec-line: rgba(83, 74, 183, .2); }
-.explorer .half.br { --sec: #2f7d68; --sec-line: rgba(15, 110, 86, .2); }
-.xd-steps::before { content: "Steps"; display: block; flex: 0 0 100%; margin-bottom: 1px; font-size: 11px; font-weight: 600; letter-spacing: .02em; color: var(--sec, var(--muted)); line-height: 1.3; }
+.explorer .half.br { --sec: #2f7d68; --sec-line: rgba(15, 110, 86, .2); }.xd-steps::before { content: "Steps"; display: block; flex: 0 0 100%; margin-bottom: 1px; font-size: 11px; font-weight: 600; letter-spacing: .02em; color: var(--sec, var(--muted)); line-height: 1.3; }
 .xd-tex { border-top: 1px solid var(--sec-line, var(--line)); padding-top: 7px; }
 .xd-sec { border-top: 1px solid var(--sec-line, var(--line)); padding-top: 2px; margin-top: 7px; }   /* 식과 행렬 계산 사이 줄 */
 .xd-sec[hidden] { display: none; }
@@ -311,6 +324,33 @@ main.explorer { grid-template-columns: 2fr 1fr; }
 .xd-slide { will-change: transform; }
 .xd-tex { font-size: 12.5px; min-height: 20px; margin: 3px 0 0; white-space: nowrap; overflow: hidden; color: var(--text); }
 .xd-tex .katex { font-size: 1.08em; }
+/* 상세 칸 기본(.eq-mode): 단계 구조도와 식만 크게 칸 가운데에. 식을 누르면 행렬 연산 그림이 아래에 펼쳐진다 */
+.xd-tex { cursor: pointer; border-radius: 4px; transition: background .12s; }
+.xd-tex:hover { background: rgba(255, 255, 255, .55); }
+.explorer .half.eq-mode .view[id$="-layer"]:not([hidden]) { display: flex; flex-direction: column; min-height: 100%; }
+.explorer .half.eq-mode .xd-steps { margin-top: auto; }
+.explorer .half.eq-mode .xd-slide { margin-bottom: auto; text-align: center; }
+.explorer .half.eq-mode .xd-steps::before { font-size: 15px; font-weight: 700; margin-bottom: 10px; }
+.explorer .half.eq-mode .xd-steps g.dim { opacity: .2; }        /* 고른 단계만 또렷하게 (왼쪽 그림의 칸 선택과 같은 느낌) */
+.explorer .half.eq-mode .xd-steps g.dim:hover { opacity: .6; }
+.explorer .half.eq-mode .xd-tex { font-size: 15px; padding: 10px 0 6px; margin-top: 16px; text-align: center; }
+.explorer .half.eq-mode .xd-sec, .explorer .half.eq-mode .xd-row, .explorer .half.eq-mode canvas[id$="-canvas"],
+.explorer .half.eq-mode > .xd-scale { display: none !important; }
+/* 행렬 연산 화면(.half:not(.eq-mode)): 칸 전체를 계산 그림으로. 단계 구조도는 숨기고, 오른쪽 위 ×로 돌아간다 */
+.xd-close { display: none; position: absolute; top: -3px; right: 0; z-index: 3; width: 26px; height: 26px; padding: 0; align-items: center; justify-content: center;
+  font-size: 13px; line-height: 1; border-radius: 50%; border: 1px solid var(--line); background: #fff; color: var(--muted); }
+.xd-close:hover { color: var(--text); border-color: #c9ced8; }
+.explorer .half:not(.eq-mode) .xd-close { display: inline-flex; }
+.explorer .half:not(.eq-mode) .xd-steps, .explorer .half:not(.eq-mode) .xd-rnum, .explorer .half:not(.eq-mode) .xd-inset { display: none !important; }
+.explorer .half:not(.eq-mode) [id$="l-head"] { padding-right: 34px; }
+.explorer .half:not(.eq-mode) .xd-tex { margin-top: 8px; }
+/* 계산 그림은 크기가 고정이므로 남는 높이에서 세로 가운데에 */
+.explorer .half:not(.eq-mode) .view[id$="-layer"]:not([hidden]) { display: flex; flex-direction: column; min-height: 100%; }
+.explorer .half:not(.eq-mode) .xd-slide { flex: 1; display: flex; flex-direction: column; }
+.explorer .half:not(.eq-mode) .xd-slide > #wml-canvas, .explorer .half:not(.eq-mode) .xd-slide > .xd-row { margin: auto 0; }
+/* 펼쳐질 때 행렬 그림이 서서히 나타남 */
+.explorer .half:not(.eq-mode) canvas[id$="-canvas"] { animation: calc-in .3s ease; }
+@keyframes calc-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 .xd-hov sub, .xd-text sub, .xd-note sub, .xd-head sub, #wm-num sub, h3 sub { font-size: 75%; line-height: 0; }
 @media (max-width: 1100px) {
   main.explorer { grid-template-columns: 1fr; }

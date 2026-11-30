@@ -173,7 +173,7 @@ export class WMExplain {
 
   // 보상 예측 r̂_t = symexp(Σ_k softmax(ℓ^r)_k · β_k)
   reward(h, z) { return this.twohotHead("reward_head", h, z); }
-  // 앞으로 받을 보상 합(return) 예측 R̂_t = symexp(Σ_k softmax(ℓ^R)_k · β_k). critic 망 (에이전트 쪽, 상상 속에서 학습)
+  // 가치(value) 예측 v̂_t = 앞으로 받을 보상 합의 예측 = symexp(Σ_k softmax(ℓ^v)_k · β_k). critic 망 (에이전트 쪽, 상상 속에서 학습)
   ret(h, z) { return this.twohotHead("critic", h, z); }
   // 두 은닉층 MLP → 255 구간 logits → 확률 → symlog 평균 → symexp
   twohotHead(name, h, z) {

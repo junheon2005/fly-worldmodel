@@ -316,21 +316,28 @@ export function drawCompute(cv, spec, maxH) {
   // 차례로: 보통 칸 상자 → 칸 상자를 작게. 그림이 충분히 큰(원래의 80%, 적어도 90) 첫 방식을 쓴다.
   // 모두 안 되면 작은 방식 그대로 전체를 비율로 줄여 그린다 (글자도 함께 작아짐)
   const want = Math.min(Hm0, Math.max(90, Hm0 * 0.8));
-  let best = null;
-  for (const opt of [{}, { compact: true }]) {
-    const f = fit(opt);
-    if (f.fits && f.Hm >= want) { best = f; break; }
-  }
-  let s = 1;
-  if (!best) {
-    const opt = { compact: true }, Hb = Math.min(Hm0, 110), L = layout(spec.items, W, Hb, opt);
-    s = Math.min(1, (W - 14) / L.total);
-    best = { Hm: Hb, L, opt };
+  let best = null, s = 1;
+  if (spec.fixed) {
+    // 모든 칸에서 같은 크기: 상자 높이 Hm과 배율 s를 고정한다. 폭이 모자라면 칸 상자를 작게, 그래도 넘치면 그때만 줄인다
+    let opt = {}, L = layout(spec.items, W, spec.fixed.Hm, opt);
+    if (L.total * spec.fixed.s > W - 14) { opt = { compact: true }; L = layout(spec.items, W, spec.fixed.Hm, opt); }
+    best = { Hm: spec.fixed.Hm, L, opt };
+    s = Math.min(spec.fixed.s, (W - 14) / L.total);
+  } else {
+    for (const opt of [{}, { compact: true }]) {
+      const f = fit(opt);
+      if (f.fits && f.Hm >= want) { best = f; break; }
+    }
+    if (!best) {
+      const opt = { compact: true }, Hb = Math.min(Hm0, 110), L = layout(spec.items, W, Hb, opt);
+      s = Math.min(1, (W - 14) / L.total);
+      best = { Hm: Hb, L, opt };
+    }
   }
   // 캔버스 높이는 실제 그림 높이(가장 큰 상자)에 맞춘다. 위 25: 굵은 이름(위·아래첨자 포함, 상자와 9 띄움), 아래 18: 차원 순서쌍
   const L = best.L, Hc = Math.max(26, ...L.boxes.map((b) => b.h)), H = Hc + 43 + LEG, top = 25, mid = top + Hc / 2;
   // 자리가 남으면(가로·세로 모두) 그림 전체를 비율로 키운다. 최대 1.5배
-  if (s === 1) s = Math.max(1, Math.min(1.5, (W - 14) / L.total, maxH / H));   // 양옆 7px 여유 (두꺼운 테두리가 끝에 닿지 않게)
+  if (s === 1 && !spec.fixed) s = Math.max(1, Math.min(1.5, (W - 14) / L.total, maxH / H));   // 양옆 7px 여유 (두꺼운 테두리가 끝에 닿지 않게)
   const Wl = W / s;   // Wl: 비율로 그릴 때의 논리 폭
   // 크기가 같으면 캔버스를 다시 만들지 않는다
   const cw = Math.round(W * dpr), ch = Math.round(H * s * dpr);
@@ -425,7 +432,7 @@ function drawVec(ctx, p, hv) {
     let start = 0;
     for (let i = 0; i < n; i++) {
       const [a, b] = p.rows[i];
-      ctx.fillStyle = cellColor(it, i, v[i]);
+      ctx.fillStyle = it.blank ? BLANK : cellColor(it, i, v[i]);
       ctx.fillRect(x, a, w, Math.max(b - a - (b - a > 3 ? 0.6 : 0), 0.8));
       if (i === n - 1 || gaps.has(i + 1)) {
         ctx.strokeStyle = FRAME; ctx.lineWidth = FRAME_W;
@@ -441,8 +448,8 @@ function drawVec(ctx, p, hv) {
   }
   if (n <= h) {
     const ch = h / n;
-    for (let i = 0; i < n; i++) { ctx.fillStyle = cellColor(it, i, v[i]); ctx.fillRect(x, y + i * ch, w, Math.max(ch - (ch > 3 ? 0.6 : 0), 0.8)); }
-    if (isSmall(n)) {
+    for (let i = 0; i < n; i++) { ctx.fillStyle = it.blank ? BLANK : cellColor(it, i, v[i]); ctx.fillRect(x, y + i * ch, w, Math.max(ch - (ch > 3 ? 0.6 : 0), 0.8)); }
+    if (isSmall(n) && !it.blank) {
       ctx.font = "10.5px Segoe UI"; ctx.textAlign = "center";
       for (let i = 0; i < n; i++) {
         ctx.fillStyle = darkCell(it, v[i]) ? "#fff" : INK;
@@ -456,7 +463,7 @@ function drawVec(ctx, p, hv) {
       const a = Math.floor((r * n) / rows), b = Math.max(a + 1, Math.floor(((r + 1) * n) / rows));
       let s = 0;
       for (let i = a; i < b; i++) s += v[i];
-      ctx.fillStyle = cellColor(it, a, s / (b - a));
+      ctx.fillStyle = it.blank ? BLANK : cellColor(it, a, s / (b - a));
       ctx.fillRect(x, y + (r * h) / rows, w, h / rows + 0.4);
     }
   }
@@ -475,7 +482,10 @@ function symCellW(ctx, compact) {
   return compact ? Math.max(30, ctx.measureText("−0.00").width + 6) : Math.max(38, ctx.measureText("−0.00").width + 12);
 }
 const symColW = (n, cw, compact) => symIdx(n).map((j) => (j < 0 ? ellW(compact) : cw));
+// 값이 없는 칸 (it.blank, 구조만 보여 줄 때): 옅은 바탕, 숫자 없음
+const BLANK = "#f3f3f7";
 function numCell(ctx, it, x, y, w, h, v, i) {
+  if (it.blank) { ctx.fillStyle = BLANK; ctx.fillRect(x, y, w - 0.6, h - 0.6); return; }
   ctx.fillStyle = it.t === "mat" ? valCol(v) : cellColor(it, i, v);
   ctx.fillRect(x, y, w - 0.6, h - 0.6);
   ctx.fillStyle = darkCell(it, v) ? "#fff" : INK;
@@ -551,7 +561,7 @@ function drawSegs(ctx, p) {
 function drawGrid(ctx, p, hv) {
   const { it, x, y, w } = p, v = it.v, c = w / 16;
   for (let i = 0; i < 256; i++) {
-    ctx.fillStyle = isUnit(it) ? unitCol(v[i]) : valCol(v[i] || 0);
+    ctx.fillStyle = it.blank ? BLANK : isUnit(it) ? unitCol(v[i]) : valCol(v[i] || 0);
     ctx.fillRect(x + (i % 16) * c, y + Math.floor(i / 16) * c, c - 0.5, c - 0.5);
   }
   ctx.strokeStyle = FRAME; ctx.lineWidth = FRAME_W; ctx.strokeRect(x - 0.5, y - 0.5, w + 1, w + 1);
@@ -580,7 +590,7 @@ export function hitCompute(cv, px, py) {
     if (it.t === "grid") {
       if (px < x || px >= x + w || py < y || py >= y + w) continue;
       const c = w / 16, idx = Math.floor((py - y) / c) * 16 + Math.floor((px - x) / c);
-      return { space: it.space, idx, text: `${plain(it.label)} · group ${Math.floor(idx / 16) + 1}, class ${(idx % 16) + 1} · ${fmt(it.v[idx] || 0)}` };
+      return { space: it.space, idx, text: `${plain(it.label)} · group ${Math.floor(idx / 16) + 1}, class ${(idx % 16) + 1}${it.blank ? "" : ` · ${fmt(it.v[idx] || 0)}`}` };
     }
     if (px < x - 2 || px >= x + w + 2 || py < y || py >= y + h) continue;
     if (it.sym) {
@@ -603,7 +613,7 @@ export function hitCompute(cv, px, py) {
         p.rows.forEach(([a, b], i) => { const d = py < a ? a - py : py >= b ? py - b : 0; if (d < best) { best = d; idx = i; } });
       }
       const name = it.names ? it.names(idx) : `#${idx + 1}`;
-      return { space: it.space, idx, text: `${plain(it.label)} · ${name} · ${fmt(it.v[idx])}` };
+      return { space: it.space, idx, text: `${plain(it.label)} · ${name}${it.blank ? "" : ` · ${fmt(it.v[idx])}`}` };
     }
     if (it.t === "mat") {
       const m = it.m, r = Math.min(m.rows - 1, Math.floor(((py - y) / h) * m.rows)), c = Math.min(m.cols - 1, Math.floor(((px - x) / w) * m.cols));

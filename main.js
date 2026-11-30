@@ -7,6 +7,8 @@ import { setupLegend } from "./legend.js";
 
 const $ = (id) => document.getElementById(id);
 const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+// 3D 뇌 활성 지도를 그릴지: app.html은 지금 숨겨 둠(#brv-map hidden), legacy.html(#brv-map 없음)은 그림
+const SHOW_BRAIN_MAP = !document.getElementById("brv-map")?.hidden;
 
 let init = null;
 let brain = null;
@@ -407,7 +409,7 @@ function drawPreview(p) {
   drawPred(p.imagined);
   if (wmMap) drawStateMap(project(p.h, p.z), p.imagined);
   if ($("wm-num")) $("wm-num").innerHTML = `r̂<sub>t</sub> ${p.reward_pred.toFixed(2)} (preview)`;
-  if (viewMode !== "live" && lastRates) brain.update(p.dream.rates);
+  if (viewMode !== "live" && lastRates) brain?.update(p.dream.rates);
   updatePinInfo();
 }
 
@@ -498,7 +500,8 @@ function onInit(msg) {
   init = msg;
   if ($("brain-info")) $("brain-info").textContent = `${msg.n.toLocaleString()} neurons · ${msg.trained ? "trained" : "untrained"}`;   // legacy.html에만 있음
   $("brain-view").querySelector("canvas")?.remove();
-  brain = createBrainView($("brain-view"), $("tooltip"), msg);
+  // 3D 뇌 활성 지도는 지금 화면에서 뺐다(app.html #brv-map hidden). 숨긴 채로 계속 그리지 않도록 만들지 않는다
+  brain = SHOW_BRAIN_MAP ? createBrainView($("brain-view"), $("tooltip"), msg) : null;
   setupControls();
 
   $("legend").innerHTML = LEGEND.map(([label, color]) => (color ? `<span><i style="background:${color}"></i>${label}</span>` : `<span class="muted">${label}</span>`)).join("");
@@ -590,7 +593,7 @@ function onFrame(f) {
   lastStep = f.step;
   recentEye = [...recentEye, Math.max(...f.obs.slice(4))].slice(-10);
   // 뇌 보기: 실제 / 상상 중 뇌 활동 (첫 상상이 끝나기 전에는 실제를 보여 줌)
-  brain.update(viewMode !== "live" && f.dream ? f.dream.rates : rates);
+  brain?.update(viewMode !== "live" && f.dream ? f.dream.rates : rates);
   if (setDN) init.out_neurons.forEach((n, i) => setDN[i](rates[n] / 255));
   if (setIn) {
     let j = 0;

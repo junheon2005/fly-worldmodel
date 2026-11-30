@@ -20,6 +20,8 @@ const SUPER_NAMES = {
 // hov = 마우스를 올린 상자 바탕, hovSub = 마우스를 올린 작은 상자(흰 바탕) 바탕
 const TEAL = { f: "#EAF7F2", s: "#0F6E56", t: "#085041", u: "#2f7d68", in: "#D3EEE3", hov: "#BBE2D1", hovSub: "#E4F4EC" };
 const PUR = { f: "#F1F0FD", s: "#534AB7", t: "#3C3489", u: "#5d55b8", in: "#E3E0FA", hov: "#D0C9F7", hovSub: "#ECE9FD" };
+// 비교 모델(DQN)의 틀 · 칸: 월드모델(보라)도 뇌(청록)도 아니므로 무채색 (한 색 = 한 뜻)
+const NEU = { f: "#F3F4F6", s: "#5b6472", t: "#2f3540", u: "#5b6472", in: "#E4E7EB", hov: "#D4D9E0", hovSub: "#EEF0F3" };
 // 누를 수 있는 칸: class "hit" + 마우스를 올렸을 때 바탕색 --hov (style.css)
 const hit = (hov) => ({ class: "hit", style: `cursor:pointer; --hov:${hov}` });
 // 색 규칙은 palette.js: 실제 = 검정, 월드모델이 만든 것(상상) = 파랑, 감각 = 초록·노랑·빨강, 걷기 = 주황, 점프 = 자홍.
@@ -28,9 +30,13 @@ const DIM = "#aab0bc", INK = rgb(PAL.real), SUB = "#646b7a", EDGE = "#cfd4dc";
 const flowColor = () => (mode === "real" ? INK : rgb(PAL.dream));     // 지금 흐르는 화살표·막대: 실제 = 검정, 상상 = 파랑
 const f2 = (x) => (x < 0 ? "−" : "") + Math.abs(x).toFixed(2);
 
-let init = null, mode = "real", wmSel = "enc", brSel = "brainmap", last = null;
+let init = null, mode = "real", wmSel = "enc", brSel = "sens", last = null;   // 3D 뇌 지도(brainmap)는 지금 그림에서 뺐음
 let groups = null, onModeChange = () => {};
-const W = {}, B = {}, G = {};   // 그림 요소 참조 (월드모델, 뇌, 게임)
+// 머리줄 구조 선택 (#arch): "full" 지금 모델 fly-worldmodel(월드모델 + 뇌) · "noh" h_t 없는 월드모델 · "noz" z_t 없는 월드모델 ·
+//   "dv3" 논문 DreamerV3 (월드모델 + MLP Actor · Critic, 뇌 없음) · "dqn" DQN (월드모델 없이 관측 → 행동).
+// 비교 구조(noh, noz, dv3, dqn)는 학습한 모델 없이 구조만 보여 준다: 왼쪽 그림과 오른쪽 계산 화면의 식 · 크기만 바뀌고 값은 빈 칸
+let arch = "full", noH = false, noZ = false, dqn = false, dv3 = false;
+const W = {}, B = {}, G = {}, D = {};   // 그림 요소 참조 (월드모델, 뇌, 게임, DQN)
 
 // ---------- SVG 도우미 ----------
 function el(tag, attrs, parent) {
@@ -73,12 +79,65 @@ function setText(e, s) {
 function defs(svg) {
   el("defs", {}, svg).innerHTML = `<marker id="${svg.id}-ar" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M2 1L8 5L2 9" fill="none" stroke="context-stroke" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker>`;
 }
-function arrow(svg, d, color = DIM) {
-  return el("path", { d, fill: "none", stroke: color, "stroke-width": 1.7, "marker-end": `url(#${svg.id}-ar)` }, svg);
+// ---------- 값이 흐르는 길 ----------
+// 화살표 머리 없이 같은 굵기의 얇은 선으로 값이 옮겨 가는 길을 그린다.
+// 실제 플레이와 상상을 한 그림에 함께 그린다: 게임과 오가는 값(o_t, a_t) = 검정(실제), 복원 감각 ô_t → 감각 = 파랑(상상),
+// 월드모델 안 = 보라, 뇌 안 = 청록 (palette.js 색 규칙).
+// 이전 스텝에서 넘어온 값(t−1: h_{t−1}, z_{t−1}, a_{t−1}, ρ_{t−1})은 옅은 점선으로 그려 이번 스텝(t)의 값과 구분한다.
+// 고른 칸(월드모델 하나, 뇌 하나)과 이어진 길만 보이고 나머지는 숨긴다 (applyFlow, style.css .rib.fade)
+const RW = 3.2;                                         // 길 굵기 (viewBox 단위, 모두 같음). 두 길이 합쳐질 때도 이 간격으로 나란히
+// 꺾은선의 모서리를 둥글린 경로
+function rounded(pts, r = 8) {
+  pts = pts.filter((p, i) => i === 0 || Math.hypot(p[0] - pts[i - 1][0], p[1] - pts[i - 1][1]) > 0.01);
+  let d = `M${pts[0][0]} ${pts[0][1]}`;
+  for (let i = 1; i < pts.length - 1; i++) {
+    const [x0, y0] = pts[i - 1], [x1, y1] = pts[i], [x2, y2] = pts[i + 1];
+    const l1 = Math.hypot(x1 - x0, y1 - y0), l2 = Math.hypot(x2 - x1, y2 - y1), q = Math.min(r, l1 / 2, l2 / 2);
+    d += ` L${x1 + ((x0 - x1) * q) / l1} ${y1 + ((y0 - y1) * q) / l1} Q${x1} ${y1} ${x1 + ((x2 - x1) * q) / l2} ${y1 + ((y2 - y1) * q) / l2}`;
+  }
+  return d + ` L${pts.at(-1)[0]} ${pts.at(-1)[1]}`;
 }
-// 화살표 설명 창: 화살표(또는 옆 글자)에 마우스를 올리면 그 값의 이름 · 차원 수 · 짧은 설명이 뜬다.
-// 가는 선은 맞추기 어려워 같은 경로에 보이지 않는 굵은 선(.arr-hit)을 겹쳐 깐다.
-// 화살표는 상자보다 먼저 그리므로 화살표 끝이 상자와 겹치는 곳에서는 상자 클릭이 그대로 먹힌다
+// 길 하나 (같은 굵기의 실선). prev: t−1 값이면 속이 빈 선(테두리 두 줄)으로 그린다.
+// 고른 칸과 이어진 길은 점선이 되어 흐름 방향으로 움직이므로(style.css .rib.on), t−1은 점선이 아닌 속 빈 선으로 구분한다.
+// 속 빈 선은 마스크로 가운데를 비운다 (바탕색이 월드모델 · 뇌 · 그 사이마다 달라도 그대로 비어 보이게)
+let maskN = 0;
+function hollow(svg, body, d) {
+  const id = `${svg.id}-m${maskN++}`;
+  const m = el("mask", { id, maskUnits: "userSpaceOnUse", x: -2000, y: -2000, width: 5000, height: 5000 }, svg.querySelector("defs"));
+  el("path", { d, fill: "none", stroke: "#fff", "stroke-width": RW + 1, "stroke-linejoin": "round" }, m);
+  el("path", { d, fill: "none", stroke: "#000", "stroke-width": RW - 1.6, "stroke-linejoin": "round" }, m);
+  body.setAttribute("mask", `url(#${id})`);
+}
+function ribbon(svg, d, color, prev = false) {
+  const g = el("g", { class: prev ? "rib prev" : "rib" }, svg);
+  const body = el("path", { d, class: "rb", fill: "none", stroke: color, "stroke-width": RW, "stroke-linejoin": "round" }, g);
+  if (prev) hollow(svg, body, d);
+  return { g, body, d, prev, label: null };
+}
+// 움직이는 점선의 무늬를 길 끝에 맞춘다 (끝에서 무늬가 0에서 시작하도록). ref: 길이를 잴 경로
+function alignDash(svg, r, ref = r.d) {
+  const t = el("path", { d: ref }, svg), L = t.getTotalLength();
+  t.remove();
+  r.body.style.setProperty("--o", `${-(L % 11).toFixed(2)}px`);
+  return r;
+}
+// 이어 붙인 입력(concatenate)은 합쳐지는 점부터 한 줄로 들어간다 (굵기는 다른 길과 같음).
+// 길 하나 = 제 길(approach, 합쳐지는 점까지) + 함께 쓰는 구간(center: 점 목록 또는 갈래 목록, 합쳐지는 점에서 시작).
+// 함께 쓰는 구간은 따로 그려 점선 무늬를 합쳐지는 점에서 0부터 시작하게 하고, 제 길의 무늬도 그 점에서 0이 되게 맞춘다.
+// 그래서 합쳐진 뒤 겹치는 두 길의 점선이 어긋나지 않고 한 줄로 보인다. extra: 합쳐지지 않고 따로 가는 갈래 (h_t → Prior 등)
+function joinRib(svg, { approach, extra = "", center, color, prev = false, rA = 7, rC = 7 }) {
+  const dA = rounded(approach, rA), branches = Array.isArray(center[0][0]) ? center : [center];
+  const r = ribbon(svg, extra ? `${dA} ${extra}` : dA, color, prev);
+  alignDash(svg, r, dA);
+  const dC = branches.map((c) => rounded(c, rC)).join(" ");
+  const body = el("path", { d: dC, class: "rb", fill: "none", stroke: color, "stroke-width": RW, "stroke-linejoin": "round" }, r.g);
+  if (prev) hollow(svg, body, dC);
+  r.d = `${r.d} ${dC}`;
+  return r;
+}
+// 길 설명 창: 길(또는 옆 글자)에 마우스를 올리면 그 값의 이름 · 차원 수 · 한 줄 설명이 뜬다.
+// 가는 길도 맞추기 쉽게 같은 경로에 보이지 않는 넓은 선(.arr-hit)을 겹친다.
+// 길은 상자보다 먼저 그리므로 길 끝이 상자와 겹치는 곳에서는 상자 클릭이 그대로 먹힌다
 let tipEl = null;
 function showTip(e, html) {
   if (!tipEl) { tipEl = document.createElement("div"); tipEl.className = "flow-tip"; document.body.appendChild(tipEl); }
@@ -92,20 +151,19 @@ function showTip(e, html) {
   tipEl.style.top = `${Math.max(4, y)}px`;
 }
 function hideTip() { if (tipEl) tipEl.hidden = true; }
-// path: 보이는 화살표, name: 값 이름 (z_{t-1} 꼴), dim: 차원 수 (괄호 안에, 계산 화면의 (행, 열)과 같은 꼴), note: 한 줄 설명,
-// port: 모드에 따라 꺼지는 화살표면 그 port (꺼져 있으면 port.offNote를 덧붙임), label: 화살표 옆 글자
-function tip(path, name, dim, note = "", port = null, label = null) {
-  const hitPath = el("path", { d: path.getAttribute("d"), class: "arr-hit" }, path.ownerSVGElement);
-  const html = () => `<div><b>${plain(name)}</b>${dim ? ` <span class="dm">(${dim})</span>` : ""}</div>` + (note ? `<div class="d">${note}</div>` : "") +
-    (port && !port.on && port.offNote ? `<div class="d off">${port.offNote}</div>` : "");
+// r: 길, name: 값 이름 (z_{t-1} 꼴), dim: 차원 수 (괄호 안에, 스칼라면 ""), note: 한 줄 설명, label: 길 옆 글자
+function tip(r, name, dim, note = "", label = null) {
+  el("path", { d: r.d, class: "arr-hit", "stroke-width": 12 }, r.g);
+  const html = `<div><b>${plain(name)}</b>${dim ? ` <span class="dm">(${dim})</span>` : ""}</div>` + (note ? `<div class="d">${note}</div>` : "");
+  r.label = label;
   if (label) label.classList.add("arr-lab");
-  for (const t of [hitPath, label]) {
+  for (const t of [r.g, label]) {
     if (!t) continue;
-    t.addEventListener("mouseenter", (e) => { path.classList.add("arr-hov"); showTip(e, html()); });
+    t.addEventListener("mouseenter", (e) => { r.g.classList.add("hov"); showTip(e, html); });
     t.addEventListener("mousemove", (e) => showTip(e));
-    t.addEventListener("mouseleave", () => { path.classList.remove("arr-hov"); hideTip(); });
+    t.addEventListener("mouseleave", () => { r.g.classList.remove("hov"); hideTip(); });
   }
-  return path;
+  return r;
 }
 // 층 상자 (옅은 색 바탕): 제목과 부제, 가운데 정렬
 // shape: 사다리꼴 폭 = 차원. "widen" = 아래로 넓어짐 (인코더 o_t 36 → e_t 256),
@@ -122,23 +180,31 @@ function box(svg, { x, y, w, h, c, title, sub, shape }, onClick) {
   g.addEventListener("click", onClick);
   return { g, rect, sub: subEl, w, c };
 }
-// 묶음 상자 (z_t, Heads): 제목은 상자 위 왼쪽, 상자 안에는 따로 누를 수 있는 작은 상자들(subBox)
-function group(svg, { x, y, w, h, c, title }, onClick) {
+// 묶음 상자 (z_t, Heads): 다른 칸과 같은 크기. 닫혀 있으면 보통 칸처럼 제목과 부제만 보이고,
+// 안의 작은 칸(kids) 하나가 골라지면 열려서 작은 칸들이 상자를 채운다(setOpen). 열렸을 때는 제목을 따로 쓰지 않는다
+function groupBox(svg, { x, y, w, h, c, title, sub, subSize = 11 }, onClick) {
   const g = el("g", hit(c.hov), svg);
-  const rect = el("rect", { x, y, width: w, height: h, rx: 4, fill: c.in, stroke: c.s, "stroke-width": 1.3 }, g);
-  text(g, x + 3, y - 5, title, { a: "start", size: 12.5, w: 600, fill: c.t });
+  const rect = el("rect", { x, y, width: w, height: h, rx: 3, fill: c.in, stroke: c.s, "stroke-width": 1.3 }, g);
+  const closed = el("g", {}, g);
+  text(closed, x + w / 2, y + h / 2 - 3, title, { size: 14, w: 600, fill: c.t });
+  text(closed, x + w / 2, y + h / 2 + 13, sub, { size: subSize, fill: c.u });
   g.addEventListener("click", onClick);
-  return { g, rect, c };
+  return { g, rect, closed, c, kids: [] };
+}
+function setOpen(G, open) {
+  if (!G) return;
+  G.closed.setAttribute("display", open ? "none" : "inline");
+  for (const k of G.kids) k.g.setAttribute("display", open ? "inline" : "none");
 }
 // 묶음 상자 안의 작은 상자: 흰 바탕(누를 수 있는 칸), 작은 글자. shape는 box()와 같음
-function subBox(svg, { x, y, w, h, c, title, sub, shape }, onClick) {
+function subBox(svg, { x, y, w, h, c, title, sub, shape, size = 11.5, subSize = 8.5 }, onClick) {
   const g = el("g", hit(c.hovSub), svg);
   const st = { fill: "#ffffff", stroke: c.s, "stroke-width": 1.3, "stroke-linejoin": "round" };
   const d = w * 0.12, [t0, t1, b0, b1] = shape === "narrow" ? [x, x + w, x + d, x + w - d] : [];
   const rect = shape ? el("polygon", { points: `${t0},${y} ${t1},${y} ${b1},${y + h} ${b0},${y + h}`, ...st }, g)
                      : el("rect", { x, y, width: w, height: h, rx: 3, ...st }, g);
-  text(g, x + w / 2, y + h / 2 + (sub ? -1.5 : 4), title, { size: 11.5, w: 600, fill: c.t });
-  const subEl = sub ? text(g, x + w / 2, y + h / 2 + 11, sub, { size: 9, fill: c.u }) : null;
+  text(g, x + w / 2, y + h / 2 + (sub ? -1.5 : shape === "narrow" ? 1 : 4), title, { size, w: 600, fill: c.t });
+  const subEl = sub ? text(g, x + w / 2, y + h / 2 + 11, sub, { size: subSize, fill: c.u }) : null;
   g.addEventListener("click", onClick);
   return { g, rect, sub: subEl, w, c };
 }
@@ -146,20 +212,20 @@ function subBox(svg, { x, y, w, h, c, title, sub, shape }, onClick) {
 function tile(svg, { x, y, w, h, title, sub }, onClick) {
   const g = el("g", hit("#E9ECF1"), svg);
   const rect = el("rect", { x, y, width: w, height: h, rx: 3, fill: "#f7f8fa", stroke: "#a9b0bc", "stroke-width": 1.2 }, g);
-  text(g, x + w / 2, y + h / 2 - 2, title, { size: 11.5, w: 600 });
-  text(g, x + w / 2, y + h / 2 + 12, sub, { size: 9.5, fill: SUB });
+  text(g, x + w / 2, y + h / 2 - 3, title, { size: 14, w: 600 });
+  text(g, x + w / 2, y + h / 2 + 13, sub, { size: 11, fill: SUB });
   g.addEventListener("click", onClick);
   return { g, rect, tile: true };
 }
-// Middle: 다른 칸과 같은 크기. 왼쪽에 작은 순환 신경망 그림, 이름과 부제는 칸 안 나머지 자리 가운데
+// Middle: 다른 칸과 같은 크기. 왼쪽에 작은 순환 신경망 그림(0.6배), 이름과 부제는 칸 안 나머지 자리 가운데
 function netBox(svg, { x, y, w, h, c, title, sub }, onClick) {
   const g = el("g", hit(c.hov), svg);
   const rect = el("rect", { x, y, width: w, height: h, rx: 3, fill: c.in, stroke: c.s, "stroke-width": 1.3 }, g);
-  const cx = x + 44, cy = y + h / 2, tx = x + 88 + (w - 88) / 2;
-  const N = [[-30, -9], [-30, 9], [-11, -14], [-11, 0], [-11, 14], [10, -9], [10, 9], [30, 0]];
+  const k = 0.6, cx = x + 26, cy = y + h / 2, tx = x + 50 + (w - 50) / 2;
+  const N = [[-30, -9], [-30, 9], [-11, -14], [-11, 0], [-11, 14], [10, -9], [10, 9], [30, 0]].map(([a, b]) => [a * k, b * k]);
   const E = [[0, 2], [0, 3], [1, 3], [1, 4], [2, 5], [3, 5], [3, 6], [4, 6], [5, 7], [6, 7], [2, 3], [5, 6], [6, 3], [7, 5]];
-  for (const [a, b] of E) el("line", { x1: cx + N[a][0], y1: cy + N[a][1], x2: cx + N[b][0], y2: cy + N[b][1], stroke: c.u, "stroke-width": 0.7 }, g);
-  for (const [dx, dy] of N) el("circle", { cx: cx + dx, cy: cy + dy, r: 3.6, fill: "#ffffff", stroke: c.s, "stroke-width": 1.1 }, g);
+  for (const [a, b] of E) el("line", { x1: cx + N[a][0], y1: cy + N[a][1], x2: cx + N[b][0], y2: cy + N[b][1], stroke: c.u, "stroke-width": 0.6 }, g);
+  for (const [dx, dy] of N) el("circle", { cx: cx + dx, cy: cy + dy, r: 2.4, fill: "#ffffff", stroke: c.s, "stroke-width": 0.9 }, g);
   text(g, tx, y + h / 2 - 3, title, { size: 14, w: 600, fill: c.t });
   text(g, tx, y + h / 2 + 13, sub, { size: 11, fill: c.u });
   g.addEventListener("click", onClick);
@@ -173,34 +239,26 @@ function tag(svg, x, y, w, s, onClick) {
   g.addEventListener("click", onClick);
   return g;
 }
-// p.color · p.w: 켜졌을 때 색 · 굵기 (없으면 지금 흐르는 색, 2.2). 월드모델 안 화살표(e_t)는 보라 그대로
-function setPort(p, on, ghost = false) {
-  p.on = on;
-  p.path.setAttribute("stroke", on ? p.color || flowColor() : DIM);
-  p.path.setAttribute("stroke-width", on ? p.w || 2.2 : 1.5);
-  p.path.setAttribute("stroke-dasharray", on ? "" : "4 3");
-  const op = on ? 1 : ghost ? 0.9 : 0.35;
-  p.path.setAttribute("opacity", op);
-  if (p.label) p.label.setAttribute("opacity", op);
-}
-
 // ---------- 그림: 월드모델(위) · 뇌(아래), 게임은 왼쪽 가장자리 ----------
-// 가운데 열(x 142~254)이 주된 흐름이고, 그 왼쪽 회색 칸은 State map · Brain map 3D다.
-// 게임 상자는 틀 왼쪽 바깥(x 4~32), 두 틀 사이 높이에 세워 둔다. 게임과 오가는 값:
-//   위로 o_t → 인코더, 아래로 o_t → 감각뉴런(x 25), 하행뉴런 왼쪽 → a_t → 게임(x 11, 가장 바깥 줄),
-//   하행뉴런 오른쪽 → a_t → h_{t+1}(오른쪽 줄 x 358).
-// 출력 → 감각뉴런(복원 감각 ô_t)은 상상일 때만 실제로 쓰인다.
+// 칸은 모두 같은 크기(180 × bh)로 한 열(틀 가운데, 보통 x 115~295)에 쌓는다.
+//   월드모델: Encoder → h_t → z_t (누르면 Posterior · Prior) → Heads (누르면 Reward r̂_t · Decoder ô_t · Value v̂_t)
+//   뇌:       Sensory → Middle → Descending
+// 길이 합쳐지는 곳: z_t 위 = e_t(왼쪽에서 돌아옴) + h_t(바로 위에서) = 사후의 입력, Heads 위 = z_t + h_t(오른쪽에서 돌아옴) = [h_t; z_t].
+// 열 왼쪽 줄 76: e_t (Encoder → z_t, h_t 칸을 비켜 감). 열 오른쪽 줄: 284 z_{t−1}, 302 h_t → Heads, 332 a_{t−1}.
+// t−1 길(옅은 점선): z_t → h_t (z_{t−1}), Descending → h_t (a_{t−1}), h_t 위 고리 (h_{t−1}), Middle 오른쪽 고리 (ρ_{t−1}).
+// 게임 상자는 틀 왼쪽 바깥(x 4~32), 두 틀 사이 높이: 위로 o_t → Encoder, 아래로 o_t → Sensory, Descending → a_t → 게임.
+// Decoder → Sensory (복원 감각 ô_t, 파랑)는 상상 속에서 o_t 대신 뇌에 들어가는 길이다.
 // 세로 위치는 화면에 맞춘다(fitFlow): 월드모델 틀은 오른쪽 월드모델 칸이 끝나는 줄에서 끝나고, 뇌 틀은 뇌 칸과 같은 줄에서 시작한다.
 const VW = 370;                        // viewBox 가로
-const BX = 40;                         // 틀(띠) 왼쪽 끝. 그 왼쪽 줄에 게임 상자와 게임 화살표
+const BX = 40;                         // 틀(띠) 왼쪽 끝. 그 왼쪽 줄에 게임 상자와 게임으로 오가는 길
 const WT0 = 8;                         // 월드모델 틀 위 (viewBox y)
-const NEED_WM = 250, NEED_BR = 224;    // 내용이 들어가는 최소 높이 (viewBox 단위): 맨 위~월드모델 틀 아래, 뇌 틀 위~맨 아래
-const NATURAL = { key: "natural", vb: `0 0 ${VW} 476`, wmTop: WT0, wmBot: 245, brTop: 255, brBot: 472 };   // 좁은 화면용 기본 배치
+const NEED_WM = 343, NEED_BR = 278;    // 내용이 들어가는 최소 높이 (viewBox 단위): 맨 위~월드모델 틀 아래, 뇌 틀 위~맨 아래
+const NATURAL = { key: "natural", vb: `0 0 ${VW} 616`, wmTop: WT0, wmBot: 338, brTop: 348, brBot: 612 };   // 좁은 화면용 기본 배치
 
-// 남는 높이를 네 곳(위 여백, 상자 사이 두 곳, 아래 여백)에 고르게 나눈다. 상자 사이는 36까지만 늘리고 나머지는 위아래 여백으로
-function spread(extra) {
-  const e = Math.max(0, extra), gap = Math.min(e / 4, 36);
-  return { pad: (e - 2 * gap) / 2, gap };
+// 남는 높이를 위아래 여백과 상자 사이 n곳에 고르게 나눈다. 상자 사이는 36까지만 늘리고 나머지는 위아래 여백으로
+function spread(extra, n) {
+  const e = Math.max(0, extra), gap = Math.min(e / (n + 2), 36);
+  return { pad: (e - n * gap) / 2, gap };
 }
 // 그림 칸과 오른쪽 두 칸의 실제 위치를 재서 viewBox와 두 틀의 세로 위치를 정한다
 function flowGeometry() {
@@ -210,6 +268,17 @@ function flowGeometry() {
   const r = svg.getBoundingClientRect(), ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect(), L = left.getBoundingClientRect();
   // 좁은 화면에서는 오른쪽 칸들이 그림 아래로 내려가 맞출 대상이 없다
   if (r.width < 100 || r.height < 200 || ra.left < r.right - 1) return null;
+  if (dqn) {
+    // DQN: 틀 하나. 크기는 월드모델 구조의 띠 하나와 같고, 두 띠 사이(그림 세로 가운데)에 놓는다.
+    // 월드모델 구조와 같은 눈금 k가 되도록 balanceRows와 같은 방법으로 두 띠의 경계 d를 구한다
+    const rh = r.height;
+    let dp = rh / 2, k = 1;
+    for (let i = 0; i < 4; i++) { k = Math.max(VW / r.width, NEED_WM / dp, NEED_BR / (rh - dp)); dp = (rh + (WT0 - 3) / k) / 2; }
+    const vbw = r.width * k, vbh = rh * k, x0 = (VW - vbw) / 2, d = dp * k, hb = d - 5 - WT0;
+    return { key: ["dqn", r.width, r.height, L.width, L.height].map((v) => (typeof v === "number" ? Math.round(v) : v)).join("x"),
+             vb: `${x0} 0 ${vbw} ${vbh}`, wmTop: d - hb / 2, wmBot: d + hb / 2, brTop: d + hb / 2, brBot: d + hb / 2,
+             banded: true, single: true, px: { r, k, x0 } };
+  }
   const div = (ra.bottom + rb.top) / 2 - r.top;                 // 두 칸 사이 줄 (그림 위에서부터 px)
   const k = Math.max(VW / r.width, NEED_WM / div, NEED_BR / (r.height - div));   // px 하나당 viewBox 단위 (가로 또는 모자란 쪽 높이에 맞춤)
   const vbw = r.width * k, vbh = r.height * k, d = div * k, x0 = (VW - vbw) / 2;
@@ -224,7 +293,7 @@ function balanceRows() {
   const left = document.querySelector(".explorer .left"), svg = $("flow-svg"), a = document.querySelector(".explorer .half.wm");
   if (!left || !svg || !a) return;
   const r = svg.getBoundingClientRect(), L = left.getBoundingClientRect(), ra = a.getBoundingClientRect();
-  if (r.width < 100 || r.height < 200 || ra.left < r.right - 1) { left.style.removeProperty("--wm-row"); return; }
+  if (r.width < 100 || r.height < 200 || ra.left < r.right - 1 || dqn) { left.style.removeProperty("--wm-row"); return; }
   const rh = r.height;
   let d = rh / 2;
   for (let i = 0; i < 4; i++) {
@@ -250,120 +319,299 @@ function buildFlow(geo) {
   const svg = $("flow-svg");
   svg.innerHTML = "";
   hideTip();
+  for (const k in W) delete W[k];
+  for (const k in B) delete B[k];
+  for (const k in D) delete D[k];
+  svg.classList.toggle("dqn", dqn);
   svg.setAttribute("viewBox", geo.vb);
   defs(svg);
   const pw = (k) => () => selectWM(k), pb = (k) => () => selectBrain(k);
   const WT = geo.wmTop, WB = geo.wmBot, BT = geo.brTop, BB = geo.brBot;
-  // 가로 격자: 왼쪽 줄(게임 · 게임 화살표) 4~32 · 가운데 열 A 48~244 (주 상자, 모두 같은 크기)
-  //            · 오른쪽 열 B 270~346 (h_t, Brain map 3D, 같은 크기) · a_t 줄 358
-  const CX = 48, CW = 196, CM = CX + CW / 2, CR = CX + CW, HX = 270, HW = 76, HM = HX + HW / 2, RL = 358;
-  // 세로: 칸은 모두 같은 높이 bh. 남는 높이가 있으면 칸을 먼저 키우고(최대 +16) 나머지는 간격과 여백으로
-  const exW = WB - WT - 237, exB = BB - BT - 210;      // 237, 210 = 남는 높이가 없을 때 두 틀의 높이
-  const g = Math.max(0, Math.min(16, exW / 6, exB / 6)), bh = 44 + g;
-  const sw = spread(exW - 3 * g), sb = spread(exB - 3 * g);
-  const encY = WT + 26 + sw.pad, zY = encY + bh + 22 + sw.gap, headY = zY + bh + 22 + sw.gap, tagY = headY + bh + 12;
-  const sensY = BT + 26 + sb.pad, midY = sensY + bh + 22 + sb.gap, dnY = midY + bh + 22 + sb.gap;
-  const mid = (a, b) => (a + b) / 2 + 4;   // 두 상자 사이 화살표 옆 글자의 높이
-  const LS = 11;                            // 화살표 옆 글자 크기
+  // 가로: 왼쪽 줄(게임) 4~32 · 왼쪽 줄 CX−14 (칸 하나를 건너뛰는 e_t · h_t → Heads) · 칸 열 CX~CX+180 ·
+  //       오른쪽 줄 +14 · +42 (이전 스텝에서 오는 z_{t−1} · a_{t−1})
+  // 칸 열은 틀(띠) 가운데에: 틀 왼쪽 BX ~ 그림 오른쪽 끝(넓은 화면은 상세 칸과의 경계선) 사이 가운데.
+  // 단 오른쪽 줄(a_{t−1})과 그 이름(약 32)이 들어갈 자리는 남긴다
+  // (넓은 화면의 경계선은 그림 칸 안쪽 여백 8px만큼 그림 오른쪽 끝보다 바깥)
+  const [vbx, , vbw] = geo.vb.split(" ").map(Number), right = geo.banded ? vbx + vbw + 8 * geo.px.k : VW - 8, CW = 180;
+  // z_{t−1} 줄(XZ)과 a_{t−1} 줄(XA)은 28 띄운다: z_{t−1} 이름은 두 줄 사이, a_{t−1} 이름은 뇌 틀 쪽 a 줄 왼쪽에 써서 헷갈리지 않게
+  const CX = Math.min((BX + right) / 2 - CW / 2, right - 8 - (CW + 42));
+  const CM = CX + CW / 2, CR = CX + CW, EL = CX - 14, XZ = CR + 14, XA = XZ + 28;
+  // 세로: 칸은 모두 같은 높이 bh. 남는 높이가 있으면 칸을 먼저 키우고(최대 +16) 나머지는 간격과 여백으로.
+  // DQN(틀 하나)은 띠 크기가 월드모델 띠와 같으므로 칸 크기도 같다
+  const RG = 34;   // 칸 사이 최소 간격 (옆 줄로 가는 길이 간격 가운데쯤에서 꺾을 자리)
+  // 틀 위 여백 TM: 틀 이름(아래 끝 +22)과 첫 칸 사이에 게임에서 오는 길이 꺾을 자리. 뇌 틀 아래 여백 22: a_t가 Descending 아래에서 꺾을 자리
+  const TM = 42;
+  const exW = WB - WT - 330, exB = (dqn ? WB - WT : BB - BT) - 264;   // 330, 264 = 남는 높이가 없을 때 두 틀의 높이 (월드모델 4칸, 뇌 3칸)
+  const g = Math.max(0, Math.min(16, exW / 8, exB / 6)), bh = 44 + g;
+  const sw = spread(exW - 4 * g, 3), sb = spread(exB - 3 * g, 2);
+  let encY = WT + TM + sw.pad, hY = encY + bh + RG + sw.gap, zY = hY + bh + RG + sw.gap, headY = zY + bh + RG + sw.gap;
+  if (noH || noZ) {   // h_t나 z_t가 빠지면 남은 세 칸(Encoder · h_t 또는 z_t · Heads)을 같은 틀 높이에 다시 고르게 놓는다 (칸 크기는 그대로)
+    const s3 = spread(WB - WT - TM - 10 - 3 * bh - 2 * RG, 2), y2 = WT + TM + s3.pad + bh + RG + s3.gap;
+    encY = WT + TM + s3.pad; hY = noH ? null : y2; zY = noZ ? null : y2; headY = y2 + bh + RG + s3.gap;
+  }
+  // DQN: 틀 하나에 Q-network · Action 두 칸
+  // 두 칸 묶음의 가운데를 띠 가운데(= Game 상자 가운데)에 맞춰, Game과 오가는 두 선이 위아래 대칭이 되게
+  const s2 = spread(WB - WT - TM - 10 - 3 * bh - 2 * RG, 2), qStep = bh + RG + s2.gap;
+  const qY1 = Math.max(WT + TM, (WT + WB) / 2 - (3 * bh + 2 * (RG + s2.gap)) / 2), qY2 = qY1 + qStep, qY3 = qY2 + qStep;
+  const sensY = BT + TM + sb.pad, midY = sensY + bh + RG + sb.gap, dnY = midY + bh + RG + sb.gap;
+  // DreamerV3: 아래 틀에 두 칸. 위가 Critic, 아래가 Actor (행동 a_t는 맨 아래 칸에서 나가므로)
+  const sv = spread(BB - BT - TM - 22 - 2 * bh - RG, 1), critY = BT + TM + sv.pad, actY = critY + bh + RG + sv.gap;
+  const mid = (a, b) => (a + b) / 2 + 4;   // 두 상자 사이 길 옆 글자의 높이
+  const LS = 11;                            // 길 옆 글자 크기
+  const lab = (x, y, s, fill, a = "start") => text(svg, x, y, s, { a, size: LS, fill });
 
   // 틀: 넓은 화면에서는 오른쪽 상세 칸까지 이어지는 띠로 따로 그린다(drawBands). 좁은 화면에서만 여기서 그림
+  const TOP = dqn ? NEU : PUR, BOT = TEAL;   // 아래 틀 = 행동 쪽 (뇌, DreamerV3는 Actor · Critic): 초록
   if (!geo.banded) {
-    el("rect", { x: BX, y: WT, width: VW - 8 - BX, height: WB - WT, rx: 12, fill: PUR.f, stroke: PUR.s, "stroke-width": 0.6 }, svg);
-    el("rect", { x: BX, y: BT, width: VW - 8 - BX, height: BB - BT, rx: 12, fill: TEAL.f, stroke: TEAL.s, "stroke-width": 0.6 }, svg);
+    el("rect", { x: BX, y: WT, width: VW - 8 - BX, height: WB - WT, rx: 12, fill: TOP.f, stroke: TOP.s, "stroke-width": 0.6 }, svg);
+    if (!dqn) el("rect", { x: BX, y: BT, width: VW - 8 - BX, height: BB - BT, rx: 12, fill: BOT.f, stroke: BOT.s, "stroke-width": 0.6 }, svg);
   }
-  text(svg, BX + 12, WT + 18, "World model", { a: "start", size: 13.5, w: 700, fill: PUR.t });
-  text(svg, BX + 12, BT + 18, "Fly brain", { a: "start", size: 13.5, w: 700, fill: TEAL.t });
+  text(svg, BX + 12, WT + 18, dqn ? "DQN" : "World model", { a: "start", size: 13.5, w: 700, fill: TOP.t });
+  // DreamerV3의 아래 틀 이름은 Critic · Actor로 내려가는 왼쪽 줄(EL)의 오른쪽에 둔다 (줄이 이름을 가로지르지 않게)
+  if (!dqn) text(svg, dv3 ? EL + 10 : BX + 12, BT + 18, dv3 ? "Actor · Critic" : "Fly brain", { a: "start", size: 13.5, w: 700, fill: BOT.t });
 
-  // 게임 상자 자리: 틀 왼쪽 바깥, 두 틀 사이 높이
-  const GX = 4, GW = 28, GH = 64, gT = (WB + BT) / 2 - GH / 2, gB = gT + GH;
-  // 묶음 상자(z_t, Heads)는 가운데 열과 같은 폭, 안쪽 52~240에 작은 상자
-  //   z_t   : Prior 52~143 · Posterior 149~240      Heads : Reward 52~110 · Return 117~175 · Decoder 182~240
-  const KX = CX, KR = CR, IN = CX + 4, ZW = 91, HD = 58, PM = IN + ZW + 6 + ZW / 2;
-  const zx = [IN, IN + ZW + 6], hx = [0, 1, 2].map((i) => IN + i * (HD + 7)), hc = hx.map((v) => v + HD / 2);
+  // 게임 상자 자리: 틀 왼쪽 바깥, 두 틀 사이 높이 (DQN은 틀 하나의 가운데 = 같은 높이)
+  // 높이 52: 아래로 나가는 o_t가 Sensory 위에서 꺾기 전에 곧게 나올 자리를 남긴다
+  const GX = 4, GW = 28, GH = 52, gT = (dqn ? (WT + WB) / 2 : (WB + BT) / 2) - GH / 2, gB = gT + GH;
+  // 묶음 상자 안의 작은 칸: z_t = Posterior · Prior (각 83.5), Heads = Reward · Decoder · Value (각 54.7, Decoder가 가운데라 ô_t 길이 가운데로 나감)
+  const IN = CX + 4, ZW = (CW - 13) / 2, HD = (CW - 16) / 3;
+  const zx = [IN, IN + ZW + 5], hx = [0, 1, 2].map((i) => IN + i * (HD + 4)), hc = hx.map((v) => v + HD / 2);
+  const pc = zx[0] + ZW / 2, qc = zx[1] + ZW / 2;   // Posterior · Prior 가운데
   FLOWS.length = 0;
-  const flow = (path, keys, port = null) => { FLOWS.push({ path, keys, port }); return path; };
-  const zOn = () => (mode === "real" ? "zpost" : "zprior");   // 지금 z_t를 만드는 쪽
-  // 게임과 오가는 화살표 (모드에 따라 켜고 끔). 상자보다 먼저 그려 아래에 깔리게
-  const encM = encY + bh / 2, oY = sensY + bh / 2, aY = dnY + bh / 2, LX = 35, ED = CW * 0.12;
-  const OBS = "odor 4 + eyes 32", ACT = "forward, turn, jump", IMG = "off while imagining";
-  W.pGame = { path: arrow(svg, `M${GX + GW / 2} ${gT} V${encM} H${CX + ED / 2 - 2}`), label: text(svg, LX, encM - 6, "o_t", { size: LS, fill: SUB }), offNote: IMG };
-  B.pGame = { path: arrow(svg, `M25 ${gB} V${oY} H${CX - 2}`), label: text(svg, LX, oY - 6, "o_t", { size: LS, fill: SUB }), offNote: IMG };
-  W.pRecon = { path: arrow(svg, `M${hc[2]} ${tagY + 18} V${sensY - 2}`), offNote: "used only while imagining" };   // ô_t 꼬리표 → 감각뉴런
-  // 행동: 하행뉴런 왼쪽 → 게임, 오른쪽 → h (다음 스텝). 상상 중에는 게임 쪽만 꺼진다
-  B.pActG = { path: arrow(svg, `M${CX} ${aY} H11 V${gB + 2}`), label: text(svg, LX - 4, aY - 6, "a_t", { size: LS, fill: SUB }), offNote: IMG };
-  W.pAct = { path: arrow(svg, `M${CR} ${aY} H${RL} V${zY + bh + 28} H${HM} V${zY + bh + 2}`),
-             label: text(svg, HM + 6, zY + bh + 19, "a_{t-1}", { a: "start", size: LS, fill: SUB }) };   // h_t는 이전 스텝의 행동을 받는다
-  tip(W.pGame.path, "o_t", "36", OBS, W.pGame, W.pGame.label);
-  tip(B.pGame.path, "o_t", "36", OBS, B.pGame, B.pGame.label);
-  tip(W.pRecon.path, "ô_t", "36", "reconstructed o<sub>t</sub>", W.pRecon);
-  tip(B.pActG.path, "a_t", "3", ACT, B.pActG, B.pActG.label);
-  tip(W.pAct.path, "a_{t-1}", "3", ACT, W.pAct, W.pAct.label);
-  flow(W.pGame.path, () => ["enc"], W.pGame);
-  flow(B.pGame.path, () => ["sens"], B.pGame);
-  flow(W.pRecon.path, () => ["dec", "sens"], W.pRecon);
-  flow(B.pActG.path, () => ["dn"], B.pActG);
-  flow(W.pAct.path, () => ["dn", "gru"], W.pAct);
+  const flow = (r, keys) => { FLOWS.push({ r, keys }); return r; };
+  const P = PUR.s, T = TEAL.s;
+  const zM = zY + bh / 2, yZH = (zY + bh + headY) / 2;
 
-  // 월드모델 안: 인코더 → 사후(e_t, 상상 중에는 꺼짐), h → z_t 묶음, z → 다음 스텝의 h, (h, z) → Heads 묶음, 각 머리 → 꼬리표
-  const y1 = zY + bh * 0.32, y2 = zY + bh * 0.7, gm = (KR + HX) / 2;
-  W.pE = { path: arrow(svg, `M${PM} ${encY + bh} V${zY + 3}`, PUR.s), label: text(svg, PM + 6, mid(encY + bh, zY), "e_t", { a: "start", size: LS, fill: PUR.u }),
-           color: PUR.s, w: 1.7, offNote: IMG };
-  tip(W.pE.path, "e_t", "256", "encoder output", W.pE, W.pE.label);
-  flow(W.pE.path, () => ["enc", "zpost"], W.pE);
-  const lh = text(svg, gm, y1 - 5, "h_t", { size: LS, fill: PUR.u });
-  flow(tip(arrow(svg, `M${HX} ${y1} H${KR + 2}`, PUR.s), "h_t", "256", "GRU state", null, lh),
-       () => ["gru", "zprior", ...(mode === "real" ? ["zpost"] : [])]);
-  const lz = text(svg, gm, y2 + 13, "z_{t-1}", { size: LS, fill: PUR.u });   // h_t = GRU(h_{t−1}, z_{t−1}, a_{t−1}): 이번 z는 다음 스텝의 h로
-  flow(tip(arrow(svg, `M${KR} ${y2} H${HX - 2}`, PUR.s), "z_{t-1}", "256", "16 × 16 one-hot", null, lz),
-       () => [zOn(), "gru"]);
-  const lhz = text(svg, CM + 6, mid(zY + bh, headY), "(h_t, z_t)", { a: "start", size: LS, fill: PUR.u });
-  flow(tip(arrow(svg, `M${CM} ${zY + bh} V${headY - 2}`, PUR.s), "[h_t; z_t]", "512", "h<sub>t</sub> 256 + z<sub>t</sub> 256", null, lhz),
-       () => [zOn(), "gru", "rew", "ret", "dec"]);
-  const HEAD_OUT = [["r̂_t", "", "predicted reward"], ["R̂_t", "", "predicted return"],   // 스칼라는 차원 표시 없음
-                    ["ô_t", "36", "reconstructed o<sub>t</sub>"]];
-  ["rew", "ret", "dec"].forEach((k, i) => flow(tip(arrow(svg, `M${hc[i]} ${headY + bh - 5} V${tagY - 2}`, PUR.s), ...HEAD_OUT[i]), () => [k]));
-  // 뇌 안: 감각 → (입력 I_t) → 중간 → (발화율 ρ_t) → 하행. 가운데 열 중심선 위에 곧게
-  const lI = text(svg, CM + 6, mid(sensY + bh, midY), "I_t", { a: "start", size: LS, fill: TEAL.u });   // 감각 단계의 출력 = 입력 전류 I_t (Middle: u_t = Wρ_{t−1} + I_t + θ)
-  flow(tip(arrow(svg, `M${CM} ${sensY + bh} V${midY - 2}`, TEAL.s), "I_t", "580", "sensory neuron input", null, lI), () => ["sens", "mid"]);
-  const lr = text(svg, CM + 6, mid(midY + bh, dnY), "ρ_t", { a: "start", size: LS, fill: TEAL.u });
-  flow(tip(arrow(svg, `M${CM} ${midY + bh} V${dnY - 2}`, TEAL.s), "ρ_t", "15,000", "firing rates", null, lr), () => ["mid", "dn"]);
+  // 길 규칙: 모든 길은 칸 위 가운데(CM)로 들어오고 아래 가운데로 나간다.
+  //   한 칸으로 들어오는 길이 여럿이면 위 가운데 한 점으로 모이고(합쳐짐), 한 칸에서 나가는 길이 여럿이면 아래 가운데에서 갈라진다.
+  //   옆 줄을 타는 길은 칸에서 조금 나오자마자 꺾지 않고, 두 칸 사이 간격의 가운데쯤까지 곧게 나온 뒤 꺾는다.
+  //   한 간격에서 나가는 길과 들어오는 길이 함께 보일 수 있어, 나가는 길은 가운데보다 S 위, 들어오는 길은 S 아래에서 꺾는다.
+  //   맨 위 칸(Encoder · Sensory)으로 들어오는 길은 틀 이름 아래 ~ 칸 위 사이 가운데에서 꺾는다.
+  // 고른 칸과 이어진 길만 보이므로(나머지는 숨김) 겹쳐 보이는 일이 적다
+  const OBS = "odor 4 + eyes 32", ACT = "forward, turn, jump", gx = GX + GW / 2, S = 5;
+  const gm = (top, bot) => (top + bot) / 2;
+  const outY = ([top, bot]) => gm(top, bot) - S, inY = ([top, bot]) => gm(top, bot) + S;
+  const topIn = (T0, y) => gm(T0 + 22, y);   // 틀 이름(아래 끝 T0 + 22) ~ 칸 위 사이 가운데
+  if (dqn) {
+    // DQN: Game 위 → Encoder 위 가운데,  Action 아래 가운데 → Game 아래 (Game 가운데를 두고 위아래 대칭: 꺾는 높이도 칸에서 같은 거리)
+    const yA = qY3 + bh, yO = topIn(WT, qY1), yAo = yA + (qY1 - yO);
+    flow(tip(ribbon(svg, rounded([[gx, gT], [gx, yO], [CM, yO], [CM, qY1]]), INK), "o_t", "36", OBS,
+             lab(gx + 5, (gT + yO) / 2 + 4, "o_t", SUB)), () => ["qenc"]);
+    flow(tip(ribbon(svg, `M${CM} ${qY1 + bh} V${qY2}`, NEU.s), "φ_t", "256", "DQN encoder output (features)",
+             lab(CM + 5, mid(qY1 + bh, qY2), "φ_t", NEU.u)), () => ["qenc", "qhead"]);
+    flow(tip(ribbon(svg, `M${CM} ${qY2 + bh} V${qY3}`, NEU.s), "Q(o_t, ·)", "18", "estimated return of each of the 18 discrete actions",
+             lab(CM + 5, mid(qY2 + bh, qY3), "Q(o_t, ·)", NEU.u)), () => ["qhead", "act"]);
+    flow(tip(ribbon(svg, rounded([[CM, yA], [CM, yAo], [gx, yAo], [gx, gB]]), INK), "a_t", "3", ACT + " (one of 18 discrete actions)",
+             lab(gx + 5, (gB + yAo) / 2 + 4, "a_t", SUB)), () => ["act"]);
+  } else {
+    // Descending 아래 가운데: a_t가 나가 Descending 아래 ~ 틀 아래 가운데에서 게임(왼쪽)과 다음 스텝의 h_t 또는 z_t(오른쪽, a_{t−1})로 갈라짐
+    // 행동이 나가는 맨 아래 칸: 뇌는 Descending, DreamerV3는 Actor. OUTK = 그 칸의 키, lowY = 아래 틀 첫 칸 높이 (a_{t−1} 이름 자리)
+    const OUTK = dv3 ? "pi" : "dn", lowY = dv3 ? critY : sensY, HEADK = dv3 ? ["rew", "dec", "con"] : ["rew", "ret", "dec"];
+    const OX = CM, yD = (dv3 ? actY : dnY) + bh, yDo = gm(yD, BB), yEo = topIn(WT, encY), ySo = topIn(BT, sensY);
+    // 게임 위 → Encoder 위 가운데 (o_t),  Descending(또는 Actor) 아래 가운데 → 게임 아래 (a_t)
+    // 선 색: 월드모델 쪽 선은 보라, 행동 쪽(뇌 · Actor) 선은 초록. 게임과 오가는 값도 들어가는 쪽 · 나오는 쪽 색을 따른다
+    //   o_t → Encoder 보라, o_t → Sensory 초록, ô_t(Decoder가 만듦) 보라, a_t · a_{t−1}(뇌 · Actor가 만듦) 초록
+    flow(tip(ribbon(svg, rounded([[gx, gT], [gx, yEo], [CM, yEo], [CM, encY]]), P), "o_t", "36", OBS,
+             lab(gx + 5, (gT + yEo) / 2 + 4, "o_t", PUR.u)), () => ["enc"]);
+    flow(tip(ribbon(svg, rounded([[OX, yD], [OX, yDo], [11, yDo], [11, gB]]), T), "a_t", "3", ACT,
+             lab(16, (gB + yDo) / 2 + 4, "a_t", TEAL.u)), () => [OUTK]);
+    // 감각 입력은 둘 중 하나: 실제 플레이는 게임의 o_t(검정), 상상은 Decoder가 만든 ô_t(파랑).
+    // 이어 붙이는 입력이 아니라 갈아 끼우는 입력이라 한 줄로 합치지 않고, Sensory 바로 위의 고르기 점(작은 원)에서 만나게 그린다:
+    // o_t는 왼쪽에서, ô_t는 위에서 이 점으로 들어오고, 점에서 Sensory 위 가운데까지는 짧은 회색 선 (어느 쪽이든 이 선으로 들어감)
+    // DreamerV3에는 뇌가 없어 이 길들이 없다 (Decoder의 ô_t는 학습 손실과 화면 표시에만 쓰임)
+    if (!dv3) {
+    const SWR = 4.5, ySw = Math.min(ySo, sensY - 10);
+    flow(tip(ribbon(svg, rounded([[25, gB], [25, ySw], [CM - SWR, ySw]]), T), "o_t", "36", `${OBS} · input in real play`,
+             lab(30, ySw - 5, "o_t", TEAL.u)), () => ["sens"]);
+    // 고르기 점과 Sensory까지의 짧은 선은 ô_t 길에 붙여 둔다 (ô_t는 Decoder · Sensory를 고를 때, o_t는 Sensory를 고를 때 보여 점은 늘 함께 보임)
+    const rImg = ribbon(svg, `M${CM} ${headY + bh} V${ySw - SWR}`, P);
+    el("path", { d: `M${CM} ${ySw + SWR} V${sensY}`, fill: "none", stroke: T, "stroke-width": RW }, rImg.g);
+    el("circle", { cx: CM, cy: ySw, r: SWR, fill: "#ffffff", stroke: T, "stroke-width": 1.2 }, rImg.g);
+    flow(tip(rImg, "ô_t", "36", "reconstructed o<sub>t</sub>, the brain's input while imagining (replaces o<sub>t</sub>)",
+             lab(CM + 7, ySw - 7, "ô_t", PUR.u)), () => ["dec", "sens"]);
+    }
+    if (noH) {
+      // h_t 없는 구조: e_t (Encoder → z_t, 곧게), a_{t−1} (Descending 아래 → 바깥 줄 → z_t 위 가운데, e_t와 합쳐짐), z_t → Heads.
+      // z_{t−1} → z_t는 자기 칸으로 돌아오는 길이라 그리지 않는다
+      // 닫힌 z_t: a_{t−1}은 이 간격에서 꺾는 유일한 길이라 간격 한가운데에서 꺾어 위 가운데로. e_t 이름은 a_{t−1}이 오는 오른쪽을 피해 왼쪽에
+      // 열린 z_t (Posterior · Prior를 고름): e_t는 나가는 높이에서 왼쪽으로 꺾어 Posterior로만,
+      //   a_{t−1}은 들어오는 높이에서 Prior 위를 지나며 갈라져 Prior · Posterior 둘 다로 (Posterior 위에서 e_t와 합쳐짐)
+      //   Posterior에는 [z_{t−1}; a_{t−1}; e_t]를 이어 붙여 넣으므로 a_{t−1}과 e_t는 Posterior 위에서 한 줄로 합쳐져 들어간다
+      const gEZ = [encY + bh, zY], yA1 = gm(encY + bh, zY);
+      const aT = (tail) => rounded([[CM, yD], [CM, yDo], [XA, yDo], ...tail], 9);
+      flow(tip(ribbon(svg, aT([[XA, yA1], [CM, yA1], [CM, zY]]), T, true),
+               "a_{t-1}", "3", "previous step's action", lab(XA - 4, sensY + bh / 2 + 4, "a_{t-1}", TEAL.u, "end")), () => ["dn"]);
+      // 열린 z_t: e_t(나가는 높이, 왼쪽으로)와 a_{t−1}(들어오는 높이, 오른쪽에서)이 Posterior 위에서 만나 한 줄로 내려간다
+      const yNJ = inY(gEZ) + 7, postN = [[pc, yNJ], [pc, zY]], aDown = [[CM, yD], [CM, yDo], [XA, yDo], [XA, inY(gEZ)]];
+      flow(tip(joinRib(svg, { approach: [...aDown, [pc, inY(gEZ)], [pc, yNJ]], rA: 9, center: postN, color: T, prev: true,
+                                extra: aT([[XA, inY(gEZ)], [qc, inY(gEZ)], [qc, zY]]) }),
+               "a_{t-1}", "3", "previous step's action", lab(XA - 4, sensY + bh / 2 + 4, "a_{t-1}", TEAL.u, "end")), () => ["zprior", "zpost"]);
+      flow(tip(ribbon(svg, `M${CM} ${encY + bh} V${zY}`, P), "e_t", "256", "encoder output", lab(CM - 5, mid(encY + bh, zY), "e_t", PUR.u, "end")),
+           () => ["enc"]);
+      flow(tip(joinRib(svg, { approach: [[CM, encY + bh], [CM, outY(gEZ)], [pc, outY(gEZ)], [pc, yNJ]], center: postN, color: P }),
+               "e_t", "256", "encoder output", lab(CM + 5, gEZ[0] + 12, "e_t", PUR.u)), () => ["zpost"]);
+      // z_t → Heads: 닫히면 곧게. Heads가 열리면(Reward · Decoder · Value 중 하나를 고름) 간격 가운데에서 세 갈래로 나뉘어 각 칸 위 가운데로
+      const gZn = [zY + bh, headY], yS = gm(...gZn);
+      flow(tip(ribbon(svg, `M${CM} ${zY + bh} V${headY}`, P), "z_t", "256", "16 × 16 one-hot", lab(CM + 5, mid(zY + bh, headY), "z_t", PUR.u)),
+           () => ["zprior", "zpost"]);
+      flow(tip(ribbon(svg, hc.map((x, i) => rounded(i === 1 ? [[CM, gZn[0]], [CM, headY]] : [[CM, gZn[0]], [CM, yS], [x, yS], [x, headY]], 7)).join(" "), P),
+               "z_t", "256", "16 × 16 one-hot", lab(CM + 5, gZn[0] + 12, "z_t", PUR.u)), () => ["rew", "ret", "dec"]);
+    } else if (noZ) {
+      // z_t 없는 구조: 관측이 들어갈 곳이 h_t뿐이라 e_t가 GRU 입력으로 바로 들어간다.
+      // GRU 입력 [e_t; a_{t−1}]은 이어 붙인 입력이라 a_{t−1}이 오른쪽 줄에서 와 h_t 위에서 e_t와 한 줄로 합쳐진다.
+      // 머리들은 h_t만 받는다: 닫힌 Heads(h_t를 고름)는 곧게, 열린 Heads는 간격 가운데에서 세 갈래로. h_{t−1}은 자기 칸으로 돌아오는 길이라 그리지 않는다
+      const gE = [encY + bh, hY], gZn = [hY + bh, headY], yJ = inY(gE) + 7, yS = gm(...gZn), gruIn = [[CM, yJ], [CM, hY]];
+      flow(tip(joinRib(svg, { approach: [[CM, encY + bh], [CM, yJ]], center: gruIn, color: P }), "e_t", "256", "encoder output",
+               lab(CM - 6, gm(...gE) + 4, "e_t", PUR.u, "end")), () => ["enc", "gru"]);
+      flow(tip(joinRib(svg, { approach: [[CM, yD], [CM, yDo], [XA, yDo], [XA, inY(gE)], [CM, inY(gE)], [CM, yJ]], rA: 9, center: gruIn,
+                                color: T, prev: true }),
+               "a_{t-1}", "3", "previous step's action", lab(XA - 4, lowY + bh / 2 + 4, "a_{t-1}", TEAL.u, "end")), () => [OUTK, "gru"]);
+      flow(tip(ribbon(svg, `M${CM} ${hY + bh} V${headY}`, P), "h_t", "256", "GRU state", lab(CM + 5, mid(hY + bh, headY), "h_t", PUR.u)), () => ["gru"]);
+      flow(tip(ribbon(svg, hc.map((x, i) => rounded(i === 1 ? [[CM, gZn[0]], [CM, headY]] : [[CM, gZn[0]], [CM, yS], [x, yS], [x, headY]], 7)).join(" "), P),
+               "h_t", "256", "GRU state", lab(CM + 5, gZn[0] + 12, "h_t", PUR.u)), () => ["rew", "ret", "dec"]);
+    } else {
+      // GRU 입력 (t−1, 속 빈 선): z_{t−1} (z_t 아래 가운데 → 안쪽 줄 XZ → h_t 위 가운데),
+      // a_{t−1} (Descending 아래 가운데 → 바깥 줄 XA → 더 높이 꺾어 h_t 위 가운데): 두 길이 h_t 위 가운데로 합쳐진다.
+      // 자기 칸에서 나와 자기 칸으로 돌아가는 값(h_{t−1}, ρ_{t−1})은 길을 그리지 않는다 (계산 화면에는 그대로 나옴)
+      // 세 간격: Encoder~h_t (gE), h_t~z_t (gH), z_t~Heads (gZ)
+      // 이어 붙인 입력(concatenate)은 합쳐지는 점부터 한 줄로 들어간다 (joinRib):
+      //   h_t ← [z_{t−1}; a_{t−1}], Posterior ← [h_t; e_t], Reward · Decoder · Value ← [h_t; z_t].
+      const gE = [encY + bh, hY], gH = [hY + bh, zY], gZ = [zY + bh, headY], yZo = outY(gZ);
+      // GRU 입력: a_{t−1}(바깥 줄 XA)이 gE 가운데 높이로 들어오고, z_{t−1}(안쪽 줄 XZ)이 그 줄에 합쳐져
+      // [z_{t−1}; a_{t−1}] 한 줄로 h_t 위 가운데까지
+      const yB = gm(...gE) + 2, XJ = XZ - 12, gruIn = [[XJ, yB], [CM, yB], [CM, hY]];
+      flow(tip(joinRib(svg, { approach: [[OX, yD], [OX, yDo], [XA, yDo], [XA, yB], [XJ, yB]], rA: 9, center: gruIn, color: T, prev: true }),
+               "a_{t-1}", "3", "previous step's action", lab(XA - 4, lowY + bh / 2 + 4, "a_{t-1}", TEAL.u, "end")), () => [OUTK, "gru"]);
+      flow(tip(joinRib(svg, { approach: [[CM, zY + bh], [CM, yZo], [XZ, yZo], [XZ, yB], [XJ, yB]], rA: 6, center: gruIn, color: P, prev: true }),
+               "z_{t-1}", "256", "previous step's z", lab(XZ + 4, zM + 4, "z_{t-1}", PUR.u)), () => ["zprior", "zpost", "gru"]);
+      // z_t 칸이 열리면(Posterior · Prior 중 하나를 고름) 길은 작은 칸 각각의 위 가운데로 들어간다:
+      //   e_t는 Posterior로만, h_t는 갈라져 Posterior · Prior 둘 다로.
+      //   그래서 e_t · h_t → z_t는 닫힌 z_t로 가는 길(Encoder · h_t를 골랐을 때)과 열린 z_t로 가는 길(Posterior · Prior를 골랐을 때)을 따로 그린다
+      // 열린 z_t: e_t(왼쪽에서)와 h_t(가운데에서 갈라진 왼쪽 갈래)가 같은 높이 yP로 와서 Posterior 위에서 만나 [h_t; e_t] 한 줄로 내려간다
+      const yP = outY(gH), yPJ = yP + 7, postIn = [[pc, yPJ], [pc, zY]];
+      // e_t: Encoder 아래 가운데 → 왼쪽 줄로 h_t 칸을 비켜 내려가 → z_t 위 가운데 / 열리면 Posterior 위에서 h_t와 합쳐짐
+      const eDown = [[CM, encY + bh], [CM, outY(gE)], [EL, outY(gE)]];
+      flow(tip(ribbon(svg, rounded([...eDown, [EL, inY(gH)], [CM, inY(gH)], [CM, zY]], 7), P), "e_t", "256", "encoder output",
+               lab(EL - 4, hY + bh / 2 + 4, "e_t", PUR.u, "end")), () => ["enc"]);
+      flow(tip(joinRib(svg, { approach: [...eDown, [EL, yP], [pc, yP], [pc, yPJ]], center: postIn, color: P }),
+               "e_t", "256", "encoder output", lab(EL - 4, hY + bh / 2 + 4, "e_t", PUR.u, "end")), () => ["zpost"]);
+      // h_t → z_t: 닫히면 곧게 (이름은 왼쪽에서 꺾이는 h_t → Heads · e_t를 피해 오른쪽에).
+      // 열리면 yP에서 둘로 갈라져 Posterior(e_t와 합쳐짐) · Prior 위 가운데로.
+      // Prior 갈래도 h_t에서 시작하는 길로 그려 갈라지기 전까지 점선 무늬가 겹친다
+      flow(tip(ribbon(svg, `M${CM} ${hY + bh} V${zY}`, P), "h_t", "256", "GRU state", lab(CM + 5, mid(hY + bh, zY), "h_t", PUR.u)), () => ["gru"]);
+      flow(tip(joinRib(svg, { approach: [[CM, hY + bh], [CM, yP], [pc, yP], [pc, yPJ]], center: postIn, color: P,
+                                extra: rounded([[CM, hY + bh], [CM, yP], [qc, yP], [qc, zY]], 7) }),
+               "h_t", "256", "GRU state", lab(CM + 5, zY - 5, "h_t", PUR.u)), () => ["zprior", "zpost"]);
+      // h_t → Heads: h_t 아래 가운데에서 나와 gH 가운데쯤에서 왼쪽 줄(EL)로 갈라져 z_t를 비켜 내려가 Heads 위 가운데로.
+      // 칸 하나를 건너뛰는 길(e_t, h_t)은 왼쪽, 이전 스텝에서 오는 길(z_{t−1}, a_{t−1})은 오른쪽이라 서로 엇갈리지 않는다.
+      // e_t와 같은 줄을 쓰지만 둘이 함께 보이는 일은 없다 (e_t: Encoder · Posterior, 이 길: h_t · Heads)
+      // 닫힌 Heads (h_t를 고름): Heads 위 가운데로 / 열린 Heads (Reward · Decoder · Value를 고름): z_t와 합쳐져 세 갈래로
+      const hDown = [[CM, hY + bh], [CM, outY(gH)], [EL, outY(gH)]];
+      flow(tip(ribbon(svg, rounded([...hDown, [EL, inY(gZ)], [CM, inY(gZ)], [CM, headY]], 7), P), "h_t", "256", "GRU state",
+               lab(EL - 4, zM + 4, "h_t", PUR.u, "end")), () => ["gru"]);
+      // z_t → Heads: 닫힌 Heads (Posterior · Prior를 고름)면 곧게. 이름은 오른쪽 위로 나가는 z_{t−1}과 왼쪽에서 들어오는 h_t를 피해 오른쪽 아래에
+      flow(tip(ribbon(svg, `M${CM} ${zY + bh} V${headY}`, P), "z_t", "256", "16 × 16 one-hot", lab(CM + 5, gZ[1] - 6, "z_t", PUR.u)),
+           () => ["zprior", "zpost"]);
+      // 열린 Heads: h_t(왼쪽 줄에서 y1 높이로 들어옴)가 z_t(위에서 곧게)와 가운데에서 합쳐져 [h_t; z_t] 한 줄이 되고,
+      // y2에서 세 갈래로 나뉘어 Reward · Decoder · Value 위 가운데로 (Decoder는 곧게)
+      const y1 = gZ[0] + 6, yJ = y1 + 7, y2 = Math.max(yJ + 6, gZ[1] - 13);
+      const headIn = hc.map((x, i) => (i === 1 ? [[CM, yJ], [CM, headY]] : [[CM, yJ], [CM, y2], [x, y2], [x, headY]]));
+      flow(tip(joinRib(svg, { approach: [...hDown, [EL, y1], [CM, y1], [CM, yJ]], center: headIn, color: P, rC: 6 }),
+               "h_t", "256", "GRU state", lab(EL - 4, zM + 4, "h_t", PUR.u, "end")), () => HEADK);
+      flow(tip(joinRib(svg, { approach: [[CM, zY + bh], [CM, yJ]], center: headIn, color: P, rC: 6 }),
+               "z_t", "256", "16 × 16 one-hot", lab(CM + 8, gZ[0] + 10, "z_t", PUR.u)), () => HEADK);
+      if (dv3) {
+        // DreamerV3: Critic · Actor도 [h_t; z_t]를 받는다. 칸을 건너뛰는 길이라 다른 구조처럼 왼쪽 줄(EL)로.
+        // h_t는 EL로 내려오고, z_t는 z_t~Heads 간격 가운데에서 왼쪽으로 나와 EL에서 합쳐진다.
+        // 합쳐진 한 줄은 Heads 왼쪽을 지나 아래 틀로 내려가, Critic 위(틀 이름 아래 ~ Critic 사이 가운데)에서 꺾어 Critic 위 가운데로,
+        // 이어서 Critic을 왼쪽으로 비켜 Critic~Actor 간격 가운데에서 꺾어 Actor 위 가운데로 (아래 틀 이름은 이 줄 오른쪽에 둔다)
+        const yQ = gm(...gZ), yCe = topIn(BT, critY), yAe = gm(critY + bh, actY);
+        const acIn = [[[EL, yQ], [EL, yCe], [CM, yCe], [CM, critY]], [[EL, yQ], [EL, yAe], [CM, yAe], [CM, actY]]];
+        flow(tip(joinRib(svg, { approach: [...hDown, [EL, yQ]], center: acIn, color: P }), "h_t", "256", "GRU state",
+                 lab(EL - 4, zM + 4, "h_t", PUR.u, "end")), () => ["crit", "pi"]);
+        flow(tip(joinRib(svg, { approach: [[CM, zY + bh], [CM, yQ], [EL, yQ]], center: acIn, color: P }), "z_t", "256", "16 × 16 one-hot",
+                 lab(EL - 4, headY + bh / 2 + 4, "[h_t; z_t]", PUR.u, "end")), () => ["crit", "pi"]);
+      }
+    }
+    // 뇌 안: Sensory → (I_t) → Middle → (ρ_t) → Descending (아래 가운데 → 위 가운데, 곧게). DreamerV3에는 없음
+    if (!dv3) {
+    flow(tip(ribbon(svg, `M${CM} ${sensY + bh} V${midY}`, T), "I_t", "580", "sensory neuron input", lab(CM + 5, mid(sensY + bh, midY), "I_t", TEAL.u)),
+         () => ["sens", "mid"]);
+    flow(tip(ribbon(svg, `M${CM} ${midY + bh} V${dnY}`, T), "ρ_t", "15,000", "firing rates", lab(CM + 5, mid(midY + bh, dnY), "ρ_t", TEAL.u)),
+         () => ["mid", "dn"]);
+    }
+  }
 
   // 게임: 네모 하나. 좁은 줄에 맞게 세로로 세우고 글자도 세로로
   G.g = el("g", {}, svg);
-  el("rect",{ x: GX, y: gT, width: GW, height: GH, rx: 3, fill: "#ffffff", stroke: "#8a919e", "stroke-width": 1 }, G.g);
+  G.rect = el("rect", { x: GX, y: gT, width: GW, height: GH, rx: 3, fill: "#ffffff", stroke: "#8a919e", "stroke-width": 1 }, G.g);
   const gcx = GX + GW / 2, gcy = gT + GH / 2;
   text(G.g, gcx, gcy + 4.5, "Game", { size: 13, w: 600 }).setAttribute("transform", `rotate(-90 ${gcx} ${gcy})`);
 
-  // 월드모델 칸 (가운데 열): 인코더, z_t 묶음(사전 · 사후), Heads 묶음(보상 · 리턴 · 디코더). 오른쪽 열: h_t
-  W.enc = box(svg, { x: CX, y: encY, w: CW, h: bh, c: PUR, title: "Encoder", sub: "o_t → e_t", shape: "widen" }, pw("enc"));
-  const sy = (y) => ({ y: y + 5, h: bh - 10 });
-  W.zc = group(svg, { x: KX, y: zY, w: KR - KX, h: bh, c: PUR, title: "z_t  (16 × 16)" }, () => selectWM(zOn()));
-  W.zprior = subBox(svg, { x: zx[0], ...sy(zY), w: ZW, c: PUR, title: "Prior", sub: "p(ẑ_t | h_t)" }, pw("zprior"));
-  W.zpost = subBox(svg, { x: zx[1], ...sy(zY), w: ZW, c: PUR, title: "Posterior", sub: "q(z_t | h_t, e_t)" }, pw("zpost"));
-  W.gru = box(svg, { x: HX, y: zY, w: HW, h: bh, c: PUR, title: "h_t", sub: "GRU ↻" }, pw("gru"));
-  W.hc = group(svg, { x: KX, y: headY, w: KR - KX, h: bh, c: PUR, title: "Heads" }, pw("dec"));
-  W.rew = subBox(svg, { x: hx[0], ...sy(headY), w: HD, c: PUR, title: "Reward", shape: "narrow" }, pw("rew"));
-  W.ret = subBox(svg, { x: hx[1], ...sy(headY), w: HD, c: PUR, title: "Return", shape: "narrow" }, pw("ret"));
-  W.dec = subBox(svg, { x: hx[2], ...sy(headY), w: HD, c: PUR, title: "Decoder", shape: "narrow" }, pw("dec"));
-  // 꼬리표: 각 머리 바로 아래. 누르면 그 값을 내는 단계가 열린다 (마지막 단계)
-  W.tagR = tag(svg, hc[0] - 27, tagY, 54, "r̂_t", () => { stepSel.rew = 2; selectWM("rew"); });
-  W.tagRet = tag(svg, hc[1] - 27, tagY, 54, "R̂_t", () => { stepSel.ret = 2; selectWM("ret"); });
-  W.tagO = tag(svg, hc[2] - 27, tagY, 54, "ô_t", () => { stepSel.dec = 2; selectWM("dec"); });
+  if (dqn) {
+    // DQN 칸 (180 × bh, 무채색)
+    // Q-network를 앞(Encoder: 관측 → 특징 φ_t)과 뒤(Q head: 특징 → 행동별 Q)로 나눠 월드모델의 Encoder · Heads와 나란히 비교
+    D.qenc = box(svg, { x: CX, y: qY1, w: CW, h: bh, c: NEU, title: "Encoder", sub: "o_t → φ_t" }, pw("qenc"));
+    D.qhead = box(svg, { x: CX, y: qY2, w: CW, h: bh, c: NEU, title: "Q head", sub: "φ_t → Q(o_t, ·)" }, pw("qhead"));
+    D.act = box(svg, { x: CX, y: qY3, w: CW, h: bh, c: NEU, title: "Action", sub: "ε-greedy argmax" }, pw("act"));
+  } else {
+  // 월드모델 칸 (모두 180 × bh 직사각형)
+  W.enc = box(svg, { x: CX, y: encY, w: CW, h: bh, c: PUR, title: "Encoder", sub: "o_t → e_t" }, pw("enc"));
+  W.gru = noH ? null : box(svg, { x: CX, y: hY, w: CW, h: bh, c: PUR, title: "h_t", sub: "GRU" }, pw("gru"));
+  const sy = (y) => ({ y: y + 5, h: bh - 10 });     // 작은 칸: 묶음 상자를 꽉 채움
+  if (!noZ) {   // z_t 없는 구조에는 Prior · Posterior가 없다
+  W.zc = groupBox(svg, { x: CX, y: zY, w: CW, h: bh, c: PUR, title: "z_t", sub: "Prior · Posterior" }, pw("zpost"));
+  // h_t 없는 구조에서는 사전 · 사후가 이전 z, a를 직접 받는다
+  W.zpost = subBox(svg, { x: zx[0], ...sy(zY), w: ZW, c: PUR, title: "Posterior", sub: noH ? "q(z_t|z_{t-1},a_{t-1},e_t)" : "q(z_t | h_t, e_t)",
+                          subSize: noH ? 8.5 : 9 }, pw("zpost"));
+  W.zprior = subBox(svg, { x: zx[1], ...sy(zY), w: ZW, c: PUR, title: "Prior", sub: noH ? "p(ẑ_t|z_{t-1},a_{t-1})" : "p(ẑ_t | h_t)",
+                           subSize: noH ? 8.5 : 9 }, pw("zprior"));
+  W.zc.kids.push(W.zpost, W.zprior);
+  }
+  // Heads: 출력은 칸 안에 (Reward r̂_t, Decoder ô_t, Value v̂_t)
+  // DreamerV3는 논문대로 Heads = Reward · Decoder · Continue (가치 v̂_t는 아래 틀의 Critic이 맡음)
+  W.hc = groupBox(svg, { x: CX, y: headY, w: CW, h: bh, c: PUR, title: "Heads", sub: dv3 ? "r̂_t · ô_t · ĉ_t" : "r̂_t · ô_t · v̂_t" }, pw("rew"));
+  W.rew = subBox(svg, { x: hx[0], ...sy(headY), w: HD, c: PUR, title: "Reward", sub: "r̂_t", subSize: 10.5 }, pw("rew"));
+  W.dec = subBox(svg, { x: hx[1], ...sy(headY), w: HD, c: PUR, title: "Decoder", sub: "ô_t", subSize: 10.5 }, pw("dec"));
+  if (dv3) W.con = subBox(svg, { x: hx[2], ...sy(headY), w: HD, c: PUR, title: "Continue", sub: "ĉ_t", subSize: 10.5 }, pw("con"));
+  else W.ret = subBox(svg, { x: hx[2], ...sy(headY), w: HD, c: PUR, title: "Value", sub: "v̂_t", subSize: 10.5 }, pw("ret"));
+  W.hc.kids.push(W.rew, W.dec, dv3 ? W.con : W.ret);
+  }
 
-  // 뇌 칸 (가운데 열): 감각 · 중간 · 하행, 모두 같은 크기. 오른쪽 열: Brain map 3D (h_t와 같은 크기)
+  // DreamerV3 아래 틀: Critic (위) · Actor (아래). 행동 쪽이라 뇌와 같은 초록 칸. 아래 상세 칸에 보여 주므로 뇌 칸과 같은 B에 둔다
+  if (dv3) {
+  B.crit = box(svg, { x: CX, y: critY, w: CW, h: bh, c: TEAL, title: "Critic", sub: "v(h_t, z_t) → v̂_t" }, pb("crit"));
+  B.pi = box(svg, { x: CX, y: actY, w: CW, h: bh, c: TEAL, title: "Actor", sub: "π(a_t | h_t, z_t)" }, pb("pi"));
+  }
+  // 뇌 칸 (모두 180 × bh). DQN · DreamerV3에는 없음
+  if (!dqn && !dv3) {
   B.sens = box(svg, { x: CX, y: sensY, w: CW, h: bh, c: TEAL, title: "Sensory", sub: "" }, pb("sens"));
   // 부제: 감각 색 점 세 개(먹이 · CO₂ · 포식자) + 뉴런 수
   for (const c of [PAL.food, PAL.co2, PAL.pred]) el("tspan", { fill: rgb(c) }, B.sens.sub).textContent = "●";
   el("tspan", {}, B.sens.sub).textContent = " 580 neurons";
-  B.mid = netBox(svg, { x: CX, y: midY, w: CW, h: bh, c: TEAL, title: "Middle", sub: "13,144 neurons ↻" }, pb("mid"));
+  B.mid = netBox(svg, { x: CX, y: midY, w: CW, h: bh, c: TEAL, title: "Middle", sub: "13,144 neurons" }, pb("mid"));
   B.dn = box(svg, { x: CX, y: dnY, w: CW, h: bh, c: TEAL, title: "Descending", sub: "1,276 neurons" }, pb("dn"));
-  B.brainmap = tile(svg, { x: HX, y: midY, w: HW, h: bh, title: "Brain map", sub: "3D · FlyWire" }, pb("brainmap"));
+  }
 }
 
-// 넓은 화면: 왼쪽 그림의 틀과 오른쪽 상세 칸을 한 색 띠로 잇는다 (위 = 월드모델, 아래 = 뇌).
-// 그래서 오른쪽 칸에는 제목을 따로 달지 않는다. 두 띠 모두 왼쪽 틀과 같은 높이에서 시작하는 직사각형이고,
-// 그림과 상세 칸 사이는 세로선으로 나눈다. 보상 예측 값은 월드모델 띠 오른쪽 위, 상세 칸 첫 줄 높이에 둔다.
-// 좌표는 .left 안의 px
+// 넓은 화면: 왼쪽 그림의 틀과 오른쪽 상세 칸을 한 색 띠로 잇는다 (위 = 월드모델, 아래 = 뇌, DQN은 띠 하나).
+// 그래서 오른쪽 칸에는 제목을 따로 달지 않는다. 띠는 모두 왼쪽 틀과 같은 높이에서 시작하는 직사각형이고,
+// 그림과 상세 칸 사이는 세로선으로 나눈다. 좌표는 .left 안의 px.
+// 구조를 바꿀 때(bandAnim): DQN → 월드모델이면 띠 하나가 위(보라) · 아래(청록) 둘로 갈라지고, 반대면 둘이 하나(회색)로 합쳐진다
+const BAND_MS = 520;
+let lastBands = null, bandAnim = false;
+function tween(ms, fn) {
+  const t0 = performance.now();
+  let done = false;
+  const step = (now) => {
+    if (done) return;
+    const t = Math.min(1, (now - t0) / ms);
+    fn(1 - (1 - t) ** 3);
+    if (t < 1) requestAnimationFrame(step); else done = true;
+  };
+  requestAnimationFrame(step);
+  setTimeout(() => { if (!done) { done = true; fn(1); } }, ms + 40);   // 화면이 그려지지 않는 동안에도 끝 상태는 맞춘다
+}
 function drawBands(geo) {
   const left = document.querySelector(".explorer .left"), band = $("band-svg"), flow = document.querySelector(".explorer .flow");
   const wmHalf = document.querySelector(".explorer .half.wm"), num = wmHalf?.querySelector(".panel-head.num-only");
@@ -371,21 +619,67 @@ function drawBands(geo) {
   left.classList.toggle("banded", !!geo.banded);
   band.innerHTML = "";
   wmHalf.style.paddingTop = "";
+  wmHalf.style.paddingBottom = "";
   if (num) num.style.top = "";
-  if (!geo.banded) return;
+  const anim = bandAnim && lastBands;
+  bandAnim = false;
+  if (!geo.banded) { lastBands = null; return; }
   const Lr = left.getBoundingClientRect(), { r, k, x0 } = geo.px;
   const X = (u) => r.left - Lr.left + (u - x0) / k, Y = (u) => r.top - Lr.top + u / k;
   band.setAttribute("viewBox", `0 0 ${Lr.width} ${Lr.height}`);
   const x1 = X(BX), xc = flow.getBoundingClientRect().right - Lr.left, x2 = Lr.width - 8, R = 12;
   const yW = Y(geo.wmTop), yWB = Y(geo.wmBot), yBT = Y(geo.brTop), yBB = Y(geo.brBot);
   const st = (c) => ({ fill: c.f, stroke: c.s, "stroke-width": 0.8, "stroke-opacity": 0.7 });
-  for (const [c, y0, y1] of [[PUR, yW, yWB], [TEAL, yBT, yBB]]) {
-    el("rect", { ...st(c), x: x1, y: y0, width: x2 - x1, height: y1 - y0, rx: R }, band);
-    el("line", { x1: xc, y1: y0, x2: xc, y2: y1, stroke: c.s, "stroke-width": 1, "stroke-opacity": 0.45 }, band);
+  // 아래 띠: 행동 쪽 (뇌, DreamerV3는 Actor · Critic) 초록
+  const LOW = TEAL;
+  const bands = geo.single ? [[NEU, yW, yWB]] : [[PUR, yW, yWB], [LOW, yBT, yBB]];
+  const prev = lastBands;
+  lastBands = { single: !!geo.single, yW, yWB, yBT, yBB, low: LOW };
+  const rects = [], lines = [];
+  for (const [c, y0, y1] of bands) {
+    rects.push(el("rect", { ...st(c), x: x1, y: y0, width: x2 - x1, height: y1 - y0, rx: R }, band));
+    lines.push(el("line", { x1: xc, y1: y0, x2: xc, y2: y1, stroke: c.s, "stroke-width": 1, "stroke-opacity": 0.45 }, band));
   }
-  // 상세 칸 내용은 띠 안에서 시작, 보상 예측 값은 그 첫 줄 높이에
-  const padTop = yW - (wmHalf.getBoundingClientRect().top - Lr.top) + 12;
+  if (anim && prev.single !== !!geo.single) {
+    // 세포 분열: 가운데 띠 하나가 같은 크기 둘로 나뉘어 위(보라) · 아래(청록)로 벌어지고, 반대는 둘이 가운데로 모여 하나(회색)가 된다
+    const lerp = (a, b, t) => a + (b - a) * t;
+    const fade = (e, c) => { e.style.transition = `fill ${BAND_MS}ms, stroke ${BAND_MS}ms`; getComputedStyle(e).fill; e.setAttribute("fill", c.f); e.setAttribute("stroke", c.s); };
+    for (const l of lines) l.style.opacity = "0";
+    if (!geo.single) {
+      const from = prev.yW, to = [yW, yBT];
+      rects.forEach((e) => { e.setAttribute("y", from); e.setAttribute("fill", NEU.f); e.setAttribute("stroke", NEU.s); });
+      rects.forEach((e, i) => fade(e, [PUR, LOW][i]));
+      tween(BAND_MS, (t) => {
+        rects.forEach((e, i) => e.setAttribute("y", lerp(from, to[i], t)));
+        if (t >= 1) { rects.forEach((e) => (e.style.transition = "")); lines.forEach((l) => (l.style.opacity = "")); }
+      });
+    } else {
+      const [one] = rects;
+      one.style.opacity = "0";
+      const ghosts = [[PUR, prev.yW], [prev.low || TEAL, prev.yBT]].map(([c, y]) => el("rect", { ...st(c), x: x1, y, width: x2 - x1, height: yWB - yW, rx: R }, band));
+      ghosts.forEach((e) => fade(e, NEU));
+      tween(BAND_MS, (t) => {
+        ghosts.forEach((e, i) => e.setAttribute("y", lerp([prev.yW, prev.yBT][i], yW, t)));
+        if (t >= 1) { ghosts.forEach((e) => e.remove()); one.style.opacity = ""; lines.forEach((l) => (l.style.opacity = "")); }
+      });
+    }
+  }
+  // 뇌 ↔ DreamerV3: 아래 띠 위치는 그대로, 색만 청록 ↔ 회색으로 서서히 바뀐다
+  if (anim && !prev.single && !geo.single && prev.low && prev.low !== LOW) {
+    const low = rects[1];
+    low.setAttribute("fill", prev.low.f); low.setAttribute("stroke", prev.low.s);
+    low.style.transition = `fill ${BAND_MS}ms, stroke ${BAND_MS}ms`; getComputedStyle(low).fill;
+    low.setAttribute("fill", LOW.f); low.setAttribute("stroke", LOW.s);
+    setTimeout(() => (low.style.transition = ""), BAND_MS + 40);
+  }
+  // 상세 칸 내용은 띠 안에서 시작 (DQN은 띠가 가운데에만 있으므로 아래도 띠 안에서 끝나게)
+  const hr = wmHalf.getBoundingClientRect();
+  const padTop = yW - (hr.top - Lr.top) + 12;
   wmHalf.style.paddingTop = `${padTop}px`;
+  if (geo.single) wmHalf.style.paddingBottom = `${hr.bottom - Lr.top - yWB + 14}px`;
+  // 구석 색 눈금 막대도 띠 아래 끝에 맞춤
+  const sc = wmHalf.querySelector(":scope > .xd-scale");
+  if (sc) sc.style.bottom = geo.single ? `${hr.bottom - Lr.top - yWB + 10}px` : "";
   if (num) num.style.top = `${padTop}px`;
 }
 
@@ -467,6 +761,11 @@ export function setupExplorer(msg, { onMode } = {}) {
   buildGroups();
   fitFlow(true);
   document.querySelectorAll("#src-mode button").forEach((b) => b.addEventListener("click", () => setMode(b.dataset.src)));
+  // 고른 뒤 목록에서 포커스를 빼 둔다 (키보드 플레이의 화살표가 목록을 바꾸지 않게)
+  $("arch")?.addEventListener("change", (e) => { setArch(e.target.value); e.target.blur(); });
+  // 식을 누르면 행렬 연산 그림을 펼치고, 다시 누르면 접는다 (칸마다 따로)
+  for (const which of ["wm", "br"]) $(PANELS[which].tex)?.addEventListener("click", () => toggleCalc(which));
+  for (const b of document.querySelectorAll(".xd-close")) b.addEventListener("click", () => toggleCalc(b.dataset.panel));
   for (const id of ["wml-canvas", "brl-canvas"]) { $(id).addEventListener("mousemove", hover); $(id).addEventListener("mouseleave", unhover); }
   for (const which of ["wm", "br"]) {
     $(PANELS[which].steps).addEventListener("click", (e) => {
@@ -531,23 +830,109 @@ function setMode(m) {
   onModeChange(m);
   render();
 }
-// 모드에 따라 게임과 오가는 화살표를 켜고 끔 (그림을 다시 그린 뒤에도 부른다)
+// 상세 칸: 단계 구조도 · 식만(eq-mode) ↔ 식을 누르면 칸 전체가 행렬 연산 화면, 오른쪽 위 ×(또는 식)로 돌아감
+function toggleCalc(which) {
+  const half = document.querySelector(`.explorer .half.${which}`);
+  if (!half) return;
+  half.classList.toggle("eq-mode");
+  detailDirty = true;
+  render();
+}
+
+// ---------- 구조 바꾸기 (Full world model · without h · without z · DQN) ----------
+// 다시 그리기 전 칸 자리를 재 두고, 새로 그린 칸 중 전에도 있던 칸은 옛 자리만큼 당겨 놓았다가 제자리로 미끄러지게 한다.
+// 빠지는 칸(예: without h의 h_t, DQN의 월드모델 칸)은 옛 그림에서 떼어 와 그 자리에서 흐려지며 사라지고, 새 칸은 제자리에서 나타난다.
+// 움직이는 동안 길(선)은 숨겼다가 칸이 자리를 잡은 뒤 새 배치로 다시 나타난다
+const MOVE_MS = 520;
+function flowBoxes() {
+  const m = {};
+  for (const [p, obj] of [["W", W], ["B", B], ["D", D]]) for (const [k, o] of Object.entries(obj)) if (o?.g && o.rect) m[`${p}.${k}`] = o;
+  if (G.g && G.rect) m["G.game"] = G;
+  return m;
+}
+function boxPos() {
+  const m = {};
+  for (const [k, o] of Object.entries(flowBoxes())) { const b = o.rect.getBBox(); if (b.width) m[k] = [b.x, b.y]; }
+  return m;
+}
+function setArch(a) {
+  if (!init || a === arch) return;
+  const svg = $("flow-svg"), before = boxPos(), old = flowBoxes();
+  arch = a; noH = a === "noh"; noZ = a === "noz"; dqn = a === "dqn"; dv3 = a === "dv3";
+  if ($("arch") && $("arch").value !== a) $("arch").value = a;
+  document.querySelector(".explorer .left")?.classList.toggle("single", dqn);   // DQN: 오른쪽 상세 칸도 하나 (style.css)
+  document.querySelector(".explorer .left")?.classList.toggle("dv3", dv3);      // DreamerV3 표시 (아래 칸 = Actor · Critic, 색은 뇌와 같은 초록)
+  // DQN 때 띠에 맞추려고 준 위아래 여백을 먼저 지워야 두 칸의 경계를 제대로 잰다
+  const wmHalf = document.querySelector(".explorer .half.wm");
+  if (wmHalf) { wmHalf.style.paddingTop = ""; wmHalf.style.paddingBottom = ""; }
+  // 보고 있던 칸이 새 구조에 없으면 그 구조의 첫 칸으로. 다시 그리기(fitFlow → render) 전에 바꿔야
+  // 새 구조에 없는 칸(예: DreamerV3로 바꿨는데 아직 Descending)을 그리려다 멈추지 않는다
+  const reselect = (domain, k) => {
+    if (domain === "wm") { enterBox("wm", k, wmSel); wmSel = k; } else { enterBox("br", k, brSel); brSel = k; }
+  };
+  if (dqn && !DQN_KEYS.includes(wmSel)) reselect("wm", "qenc");
+  else if (!dqn && DQN_KEYS.includes(wmSel)) reselect("wm", "enc");
+  else if (noH && wmSel === "gru") reselect("wm", "zpost");
+  else if (noZ && (wmSel === "zpost" || wmSel === "zprior")) reselect("wm", "gru");
+  else if (dv3 && wmSel === "ret") reselect("wm", "rew");            // DreamerV3의 Heads에는 Value가 없음 (Critic은 아래 틀)
+  else if (!dv3 && wmSel === "con") reselect("wm", "rew");
+  // 아래 틀: 뇌 칸(sens · mid · dn) ↔ DreamerV3 칸(crit · pi)
+  if (dv3 && !DV3_LOW.includes(brSel)) reselect("br", "pi");
+  else if (!dv3 && DV3_LOW.includes(brSel)) reselect("br", "sens");
+  bandAnim = true;
+  detailDirty = true;
+  flowKey = "";
+  fitFlow(true);
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const after = boxPos(), boxes = flowBoxes();
+  const leaving = Object.keys(old).filter((k) => !boxes[k]).map((k) => old[k].g);
+  const coming = Object.keys(boxes).filter((k) => !old[k]).map((k) => boxes[k].g);
+  svg.classList.add("moving-boxes");
+  for (const [k, o] of Object.entries(boxes)) {
+    const p = after[k], q = before[k];
+    if (!p || !q || (p[0] === q[0] && p[1] === q[1])) continue;
+    o.g.style.transition = "none";
+    o.g.style.transform = `translate(${q[0] - p[0]}px, ${q[1] - p[1]}px)`;
+  }
+  for (const g of coming) { g.style.transition = "none"; g.style.opacity = "0"; }
+  for (const g of leaving) {
+    g.classList.remove("dim");
+    Object.assign(g.style, { transition: "none", pointerEvents: "none", transformBox: "fill-box", transformOrigin: "center" });
+    svg.appendChild(g);
+  }
+  // 당겨 놓은 자리를 스타일에 먼저 반영한 뒤(getComputedStyle) 바로 제자리로 → 그 사이가 움직임이 된다
+  for (const g of [...Object.values(boxes).map((o) => o.g), ...leaving]) getComputedStyle(g).transform;
+  for (const o of Object.values(boxes)) {
+    o.g.style.transition = `transform ${MOVE_MS}ms cubic-bezier(.3,.7,.2,1), opacity ${MOVE_MS}ms`;
+    o.g.style.transform = "";
+  }
+  for (const g of coming) g.style.opacity = "";
+  for (const g of leaving) Object.assign(g.style, { transition: `opacity ${MOVE_MS * 0.6}ms, transform ${MOVE_MS * 0.6}ms`, opacity: "0", transform: "scale(.92)" });
+  setTimeout(() => {
+    for (const g of leaving) g.remove();
+    for (const o of Object.values(flowBoxes())) { o.g.style.transition = ""; o.g.style.transform = ""; o.g.style.opacity = ""; }
+    svg.classList.remove("moving-boxes");
+  }, MOVE_MS + 20);
+}
+
+// 그림을 다시 그린 뒤 선택 표시를 되살린다 (실제 · 상상 길은 늘 함께 그리므로 모드에 따라 켜고 끌 것이 없음)
 function applyPorts() {
-  const real = mode === "real";
-  setPort(W.pGame, real);
-  setPort(W.pRecon, !real, real);
-  setPort(W.pAct, true);
-  setPort(B.pActG, real);
-  setPort(B.pGame, real);
-  setPort(W.pE, real);
-  setText(W.enc.sub, real ? "o_t → e_t" : "off (no o_t)");
-  setText(W.zpost.sub, real ? "q(z_t | h_t, e_t)" : "off (no e_t)");
-  G.g.setAttribute("opacity", real ? 1 : 0.4);
   applyDim();
 }
 
+// 다른 칸으로 넘어가면 그 칸은 첫 계산 단계의 식 화면(eq-mode)에서 시작한다.
+// 보던 칸에서 행렬 연산 화면을 열어 두었어도 새 칸에서는 띄우지 않고, 단계도 처음(1단계)으로
+function enterBox(which, k, prev) {
+  if (k === prev) return;
+  document.querySelector(`.explorer .half.${which}`)?.classList.add("eq-mode");
+  if (k in stepSel) stepSel[k] = 0;
+}
+// 마지막으로 누른 쪽 (위 월드모델 칸 "wm" · 아래 칸 "br"). DreamerV3에서는 이쪽 칸과 이어진 길만 보인다 (applyFlow)
+let focusPanel = "wm";
 function selectWM(k) {
   detailDirty = true;
+  focusPanel = "wm";
+  enterBox("wm", k, wmSel);
   wmSel = k;
   applyDim();
   $("wmv-statemap").hidden = k !== "statemap";
@@ -556,6 +941,8 @@ function selectWM(k) {
 }
 function selectBrain(k) {
   detailDirty = true;
+  focusPanel = "br";
+  enterBox("br", k, brSel);
   brSel = k;
   applyDim();
   $("brv-map").hidden = k !== "brainmap";
@@ -563,26 +950,35 @@ function selectBrain(k) {
   render();
 }
 // 선택 표시: 고른 칸은 그대로 두고 같은 틀(월드모델 · 뇌)의 나머지 칸을 흐리게 한다.
-// 묶음 상자(z_t, Heads)는 안의 작은 상자 하나가 골라지면 또렷하게. 상상 중 꺼진 인코더 · 사후는 0.4를 더 곱한다
-// 흐린 정도는 style.css (#flow-svg g.dim / .off). 마우스를 올리면 흐린 칸도 진해진다
+// 묶음 상자(z_t, Heads)는 안의 작은 칸 하나가 골라지면 열린다(작은 칸들이 보임)
+// 흐린 정도는 style.css (#flow-svg g.dim). 마우스를 올리면 흐린 칸도 진해진다
 function applyDim() {
-  const set = (g, on, off = false) => { if (g) { g.classList.toggle("dim", !on); g.classList.toggle("off", off); } };
-  for (const k of ["enc", "zprior", "zpost", "gru", "rew", "ret", "dec"]) set(W[k]?.g, k === wmSel, (k === "enc" || k === "zpost") && mode !== "real");
-  set(W.zc?.g, wmSel === "zprior" || wmSel === "zpost");
-  set(W.hc?.g, ["rew", "ret", "dec"].includes(wmSel));
-  set(W.tagR, wmSel === "rew");
-  set(W.tagRet, wmSel === "ret");
-  set(W.tagO, wmSel === "dec");
-  for (const k of ["brainmap", "sens", "mid", "dn"]) set(B[k]?.g, k === brSel);
+  const set = (g, on) => { if (g) g.classList.toggle("dim", !on); };
+  const zOpen = wmSel === "zprior" || wmSel === "zpost", hOpen = ["rew", "ret", "dec", "con"].includes(wmSel);
+  setOpen(W.zc, zOpen);
+  setOpen(W.hc, hOpen);
+  for (const k of ["enc", "zprior", "zpost", "gru", "rew", "ret", "dec", "con"]) set(W[k]?.g, k === wmSel);
+  set(W.zc?.g, zOpen);
+  set(W.hc?.g, hOpen);
+  for (const k of DQN_KEYS) set(D[k]?.g, k === wmSel);
+  for (const k of ["sens", "mid", "dn", ...DV3_LOW]) set(B[k]?.g, k === brSel);
   applyFlow();
 }
-// 고른 칸(월드모델 쪽 하나, 뇌 쪽 하나)과 이어진 화살표는 점선이 흐르듯 움직인다 (꺼진 화살표는 제외)
+// 고른 칸(월드모델 쪽 하나, 뇌 쪽 하나)과 이어진 길은 점선이 되어 흐름 방향으로 움직이고(.on),
+// 이어지지 않은 길은 흐리게 한다(.fade)
 const FLOWS = [];
 function applyFlow() {
   for (const f of FLOWS) {
-    const on = !f.port || f.port.on, keys = f.keys();
-    f.path.classList.toggle("moving", on && (keys.includes(wmSel) || keys.includes(brSel)));
+    // DreamerV3: Actor · Critic의 입력 [h_t; z_t]가 월드모델 틀 안을 지나가서, 위 · 아래 두 칸의 길을 함께 보이면
+    // 같은 줄 · 같은 높이에서 겹쳐 헷갈린다. 그래서 마지막으로 누른 칸과 이어진 길만 보인다
+    const keys = f.keys();
+    const on = dv3 ? keys.includes(focusPanel === "wm" ? wmSel : brSel) : keys.includes(wmSel) || keys.includes(brSel);
+    f.r.g.classList.toggle("on", on);
+    f.r.g.classList.toggle("fade", !on);
+    f.r.label?.classList.toggle("fade", !on);
   }
+  // 점선 움직임을 모두 같은 시각에 시작한 것으로 맞춘다 (먼저 켜진 길과 새로 켜진 길이 합쳐진 구간에서 어긋나지 않게)
+  for (const a of $("flow-svg")?.getAnimations?.({ subtree: true }) || []) if (a.animationName === "flow-dash") a.startTime = 0;
 }
 
 // ---------- 값 꺼내기 ----------
@@ -668,7 +1064,7 @@ function fitGame() {
 // ---------- 계산 화면: 층을 누르면 단계별로 "W · x + b = y → 활성화" ----------
 // 표기는 RSSM 논문을 따른다: o_t 관측, a_t 행동, h_t 결정적 상태, z_t 확률적 상태(사후), ẑ_t 사전,
 // e_t 인코더 출력, ô_t 복원 관측, r̂_t 보상. 뇌: ρ 발화율, v 막전위, I 감각 입력.
-const stepSel = { enc: 0, gru: 0, zprior: 0, zpost: 0, dec: 0, rew: 0, ret: 0, sens: 0, mid: 0, dn: 0 };
+const stepSel = { enc: 0, gru: 0, zprior: 0, zpost: 0, dec: 0, rew: 0, ret: 0, con: 0, sens: 0, mid: 0, dn: 0, crit: 0, pi: 0, qenc: 0, qhead: 0, act: 0 };
 const V = (v, label, kind = "signed", space = null, extra = {}) => ({ t: "vec", v, label, kind, space, ...extra });
 const M = (m, label, rowSpace = "j", colSpace = "i", extra = {}) => ({ t: "mat", m, label, rowSpace, colSpace, ...extra });
 const G16 = (v, label, kind = "unit", space = "g") => ({ t: "grid", v, label, kind, space });
@@ -695,7 +1091,152 @@ function linearItems(st, W, inItem, bLab, yLab, outLab) {
     V(st.pre, outLab && !yLab ? outLab : yLab, "signed", "j"), ...(outLab && yLab ? [fn("LN, SiLU"), V(st.post, outLab, "signed", "j")] : [])];
 }
 
+// ---------- without h_t: 계산 화면도 h_t 없이 (구조만) ----------
+// h_t 없는 모델은 학습하지 않았으므로 가중치 · 편향 · 출력은 값 없는 칸(blank)으로, 지금 실제로 있는 입력
+// (z_{t−1}, a_{t−1}, e_t, z_t)만 값으로 보여 준다. 식 · 단계 · 행렬 크기는 h_t 없는 구조를 따른다:
+//   사전 p(ẑ_t | z_{t−1}, a_{t−1}), 사후 q(z_t | z_{t−1}, a_{t−1}, e_t), 머리들은 z_t만 입력 (256)
+const blankCache = new Map();
+const nanArr = (n) => { if (!blankCache.has(n)) blankCache.set(n, new Float32Array(n).fill(NaN)); return blankCache.get(n); };
+const BV = (n, label, kind = "signed", extra = {}) => ({ ...V(nanArr(n), label, kind, "j", extra), blank: true });
+const BM = (rows, cols, label) => ({ ...M({ rows, cols, data: nanArr(rows * cols) }, label), blank: true });
+const BG = (label) => ({ ...G16(nanArr(256), label), blank: true });
+const cat = (...a) => { const o = new Float32Array(a.reduce((n, v) => n + v.length, 0)); let k = 0; for (const v of a) { o.set(v, k); k += v.length; } return o; };
+const SILU = "\\mathrm{SiLU}\\big(\\mathrm{LN}";
+function wmLayerNoH(s) {
+  const w = s.wm, x = init.explain, z = w.z, zp = s.zPrev || nanArr(256), ap = s.aIn || nanArr(3);
+  const sub = `${s.label} · structure only (no model without h<sub>t</sub>)`;
+  const za = cat(zp, ap), zaName = (i) => (i < 256 ? `z_{t−1} ${ZNAME(i)}` : `a_{t−1} ${ACT_NAME(i - 256)}`);
+  if (wmSel === "zprior") return { title: "Prior p(ẑ_t | z_{t-1}, a_{t-1})", sub, steps: [
+    { chip: "Prior 1", tex: `y^{p}=W^{p}_{1}\\,[z_{t-1};\\,a_{t-1}]+b^{p}_{1},\\qquad x^{p}=${SILU}(y^{p})\\big)`,
+      items: [BM(256, 259, "W^p_1"), op("·"), V(za, "[z_{t-1}; a_{t-1}]", "signed", "i", { names: zaName }), op("+"), BV(256, "b^p_1"), op("="),
+        BV(256, "y^p"), fn("LN, SiLU"), BV(256, "x^p")] },
+    { chip: "Prior 2", tex: "p(\\hat z_t\\mid z_{t-1},a_{t-1})=\\mathrm{softmax}_{16}\\big(W^{p}_{2}\\,x^{p}+b^{p}_{2}\\big)",
+      items: [BM(256, 256, "W^p_2"), op("·"), BV(256, "x^p"), fn("+ b^p_2, softmax"), BG("p(ẑ_t | z_{t-1}, a_{t-1})")] },
+  ] };
+  if (wmSel === "zpost") {
+    const e = w.e || x.encoder(s.obs)[2].pre, zae = cat(zp, ap, e);
+    const name = (i) => (i < 259 ? zaName(i) : `e_t #${i - 258}`);
+    return { title: "Posterior q(z_t | z_{t-1}, a_{t-1}, e_t)", sub, steps: [
+      { chip: "Posterior 1", tex: `y^{q}=W^{q}_{1}\\,[z_{t-1};\\,a_{t-1};\\,e_t]+b^{q}_{1},\\qquad x^{q}=${SILU}(y^{q})\\big)`,
+        items: [BM(256, 515, "W^q_1"), op("·"), V(zae, "[z_{t-1}; a_{t-1}; e_t]", "signed", "i", { names: name }), op("+"), BV(256, "b^q_1"), op("="),
+          BV(256, "y^q"), fn("LN, SiLU"), BV(256, "x^q")] },
+      { chip: "Posterior 2", tex: "q(z_t\\mid z_{t-1},a_{t-1},e_t)=\\mathrm{softmax}_{16}\\big(W^{q}_{2}\\,x^{q}+b^{q}_{2}\\big),\\quad z_t\\sim q",
+        items: [BM(256, 256, "W^q_2"), op("·"), BV(256, "x^q"), fn("+ b^q_2, softmax"), BG("q(z_t | z_{t-1}, a_{t-1}, e_t)"), fn("sample"), BG("z_t")] },
+    ] };
+  }
+  // 머리: 입력은 z_t (256)뿐
+  return headsBlank(sub, V(z, "z_t", "signed", "i", { names: ZNAME }), "z_t");
+}
+// 구조만 보여 주는 머리(Reward · Value · Decoder): 입력 벡터 하나(256, without h는 z_t · without z는 h_t)만 값으로, 나머지는 빈 칸
+function headsBlank(sub, inItem, inTex) {
+  const hid = (m, k) => `y^{${m}}_{${k}}=W^{${m}}_{${k}}\\,${k === 1 ? inTex : `x^{${m}}_{1}`}+b^{${m}}_{${k}},\\qquad x^{${m}}_{${k}}=${SILU}(y^{${m}}_{${k}})\\big)`;
+  const hidden = (m, chip) => [
+    { chip: `${chip} 1`, tex: hid(m, 1), items: [BM(256, 256, `W^${m}_1`), op("·"), { ...inItem }, op("+"), BV(256, `b^${m}_1`), op("="), BV(256, `y^${m}_1`), fn("LN, SiLU"), BV(256, `x^${m}_1`)] },
+    { chip: `${chip} 2`, tex: hid(m, 2), items: [BM(256, 256, `W^${m}_2`), op("·"), BV(256, `x^${m}_1`), op("+"), BV(256, `b^${m}_2`), op("="), BV(256, `y^${m}_2`), fn("LN, SiLU"), BV(256, `x^${m}_2`)] },
+  ];
+  if (wmSel === "rew" || wmSel === "ret") {
+    const [m, title, chip, out] = wmSel === "rew" ? ["r", "Reward head", "Reward", "r̂"] : ["v", "Value head", "Value", "v̂"];
+    return { title, sub, steps: [...hidden(m, chip),
+      { chip: `${chip} 3`, tex: `\\hat ${m}_t=\\mathrm{symexp}\\Big(\\sum_{k=1}^{255}\\mathrm{softmax}(\\ell^{${m}})_k\\,\\beta_k\\Big),\\quad \\ell^{${m}}=W^{${m}}_{3}\\,x^{${m}}_{2}+b^{${m}}_{3}`,
+        items: [BM(255, 256, `W^${m}_3`), op("·"), BV(256, `x^${m}_2`), fn(`+ b^${m}_3, softmax`), BV(255, `softmax(ℓ^${m})`, "unit"),
+          fn("symexp(Σ_k · β_k)"), num("–", `${out}_t`)] },
+    ] };
+  }
+  return { title: "Decoder", sub, steps: [...hidden("d", "Decoder"),
+    { chip: "Decoder 3", tex: "\\hat o_t=\\mathrm{clip}_{[0,1]}\\big(W^{d}_{3}\\,x^{d}_{2}+b^{d}_{3}\\big)",
+      items: [BM(36, 256, "W^d_3"), op("·"), BV(256, "x^d_2"), op("+"), BV(36, "b^d_3"), op("="), BV(36, "ô_t", "obs", OBS_L)] },
+  ] };
+}
+
+// ---------- without z_t: 계산 화면도 z_t 없이 (구조만) ----------
+// z_t가 없으면 관측이 들어갈 곳이 h_t뿐이라 GRU 입력이 [e_t; a_{t−1}] (256 + 3)이 되고, 머리들은 h_t (256)만 받는다.
+// 지금 실제로 있는 입력(e_t, a_{t−1}, 머리의 h_t)만 값으로 보여 주고, 가중치 · 출력과 이 모델의 h_{t−1} · g_t · 게이트는 빈 칸
+function wmLayerNoZ(s) {
+  const w = s.wm, x = init.explain, ap = s.aIn || nanArr(3);
+  const sub = `${s.label} · structure only (no model without z<sub>t</sub>)`;
+  if (wmSel !== "gru") return headsBlank(sub, V(w.h, "h_t", "signed", "i", { names: (i) => `h_t #${i + 1}` }), "h_t");
+  const e = w.e || x.encoder(s.obs)[2].pre, ea = cat(e, ap);
+  const name = (i) => (i < 256 ? `e_t #${i + 1}` : `a_{t−1} ${ACT_NAME(i - 256)}`);
+  const gate = (g, chip, tex) => ({ chip, tex, items: [BM(256, 256, `W_{g${g}}`), op("·"), BV(256, "g_t"), op("+"),
+    BM(256, 256, `W_{h${g}}`), op("·"), BV(256, "h_{t-1}"), op("+"), BV(256, `b_${g}`), fn("σ"), BV(256, `Γ_${g}`)] });
+  return { title: "Deterministic state h_t (GRU)", sub, steps: [
+    { chip: "Input g_t", tex: "y^{g}=W_{g}\\,[e_t;\\,a_{t-1}]+b_{g},\\qquad g_t=\\mathrm{SiLU}\\big(\\mathrm{LN}(y^{g})\\big)",
+      items: [BM(256, 259, "W_g"), op("·"), V(ea, "[e_t; a_{t-1}]", "signed", "i", { names: name }), op("+"), BV(256, "b_g"), op("="),
+        BV(256, "y^g"), fn("LN, SiLU"), BV(256, "g_t")] },
+    gate("u", "Update Γ_u", "\\Gamma_u=\\sigma\\big(W_{gu}\\,g_t+W_{hu}\\,h_{t-1}+b_u\\big)"),
+    gate("r", "Reset Γ_r", "\\Gamma_r=\\sigma\\big(W_{gr}\\,g_t+W_{hr}\\,h_{t-1}+b_r\\big)"),
+    { chip: "Candidate h̃_t", tex: "\\tilde h_t=\\tanh\\big(W_{gc}\\,g_t+b_{gc}+\\Gamma_r\\odot(W_{hc}\\,h_{t-1}+b_{hc})\\big)",
+      items: [BM(256, 256, "W_{gc}"), op("·"), BV(256, "g_t"), op("+"), BV(256, "b_{gc}"), op("+"),
+        BV(256, "Γ_r"), op("⊙"), BV(256, "W_{hc}h_{t-1}+b_{hc}"), fn("tanh"), BV(256, "h̃_t")] },
+    { chip: "h_t", tex: "h_t=(1-\\Gamma_u)\\odot\\tilde h_t+\\Gamma_u\\odot h_{t-1}",
+      items: [BV(256, "1−Γ_u"), op("⊙"), BV(256, "h̃_t"), op("+"), BV(256, "Γ_u"), op("⊙"), BV(256, "h_{t-1}"), op("="), BV(256, "h_t")] },
+  ] };
+}
+
+// ---------- DreamerV3 칸: Continue (Heads) · Critic · Actor (아래 틀) ----------
+// Continue: 지금 모델에도 있는 머리지만 가중치는 화면용 파일(wm_weights)에 내보내지 않아 가중치 · 중간값은 빈 칸,
+//   입력 [h_t; z_t]와 출력 ĉ_t(ONNX가 내놓는 값)만 값으로 보여 준다.
+// Critic: 지금 모델의 가치 머리(critic)가 곧 DreamerV3의 critic이라 Value 칸 계산을 그대로 보여 준다.
+// Actor: DreamerV3의 MLP 정책은 학습한 것이 없어 구조만 (입력 [h_t; z_t]만 값).
+//   연속 행동 3개: 평균 μ_t = tanh(·), 표준편차 σ_t = 0.1 + 0.9 · sigmoid(·), a_t ~ N(μ_t, σ_t²)
+const HZ_NAME = (i) => (i < 256 ? `h_t #${i + 1}` : `z_t ${ZNAME(i - 256)}`);
+const hzIn = (s) => V(cat(s.wm.h, s.wm.z), "[h_t; z_t]", "signed", "i", { names: HZ_NAME });
+function blankMLP(s, m, mTex, chip) {
+  const hid = (k) => `y^{${mTex}}_{${k}}=W^{${mTex}}_{${k}}\\,${k === 1 ? "[h_t;\\,z_t]" : `x^{${mTex}}_{1}`}+b^{${mTex}}_{${k}},\\qquad x^{${mTex}}_{${k}}=${SILU}(y^{${mTex}}_{${k}})\\big)`;
+  return [
+    { chip: `${chip} 1`, tex: hid(1), items: [BM(256, 512, `W^${m}_1`), op("·"), hzIn(s), op("+"), BV(256, `b^${m}_1`), op("="), BV(256, `y^${m}_1`), fn("LN, SiLU"), BV(256, `x^${m}_1`)] },
+    { chip: `${chip} 2`, tex: hid(2), items: [BM(256, 256, `W^${m}_2`), op("·"), BV(256, `x^${m}_1`), op("+"), BV(256, `b^${m}_2`), op("="), BV(256, `y^${m}_2`), fn("LN, SiLU"), BV(256, `x^${m}_2`)] },
+  ];
+}
+function continueLayer(s) {
+  const c = s.wm.cont;
+  return { title: "Continue head", sub: s.label, steps: [...blankMLP(s, "c", "c", "Continue"),
+    { chip: "Continue 3", tex: "\\hat c_t=\\sigma\\big(W^{c}_{3}\\,x^{c}_{2}+b^{c}_{3}\\big)\\quad(\\text{probability that the episode goes on})",
+      items: [BM(1, 256, "W^c_3"), op("·"), BV(256, "x^c_2"), fn("+ b^c_3, σ"), num(c != null ? f2(c) : "–", "ĉ_t")] },
+  ] };
+}
+function dv3Layer(s) {
+  if (brSel === "crit") {
+    const keep = wmSel;
+    wmSel = "ret";
+    try { return { ...wmLayer(s), title: "Critic v(h_t, z_t)" }; } finally { wmSel = keep; }
+  }
+  return { title: "Actor π(a_t | h_t, z_t)", sub: s.label, steps: [...blankMLP(s, "π", "\\pi", "Actor"),
+    { chip: "Actor 3", tex: "\\mu_t=\\tanh\\big(W^{\\mu}x^{\\pi}_{2}+b^{\\mu}\\big),\\quad \\sigma_t=0.1+0.9\\,\\mathrm{sigmoid}\\big(W^{\\sigma}x^{\\pi}_{2}+b^{\\sigma}\\big),\\quad a_t\\sim\\mathcal{N}(\\mu_t,\\sigma_t^2)",
+      items: [BM(6, 256, "W^π_3"), op("·"), BV(256, "x^π_2"), fn("+ b^π_3 → μ, σ"), BV(3, "μ_t", "act", { names: ACT_NAME }),
+        BV(3, "σ_t", "unit", { names: ACT_NAME }), fn("sample"), BV(3, "a_t", "act", { names: ACT_NAME })] },
+  ] };
+}
+
+// ---------- DQN 계산 화면 (구조만) ----------
+// Q-network = Encoder (o_t (36) → 256 → φ_t (256), ReLU) + Q head (φ_t → Q(o_t, ·) (18)). 행동은 18가지로 나눔:
+// 전진 {0, 0.5, 1} × 회전 {−1, 0, 1} × 점프 {안 함, 함}. 행동 고르기: 확률 1−ε로 Q가 가장 큰 행동, ε로 아무 행동
+const DQN_KEYS = ["qenc", "qhead", "act"];   // DQN 칸 (wmSel)
+const DV3_LOW = ["crit", "pi"];               // DreamerV3 아래 틀 칸 (brSel): Critic · Actor
+const QNAME = (k) => `forward ${[0, 0.5, 1][Math.floor(k / 6)]}, turn ${[-1, 0, 1][Math.floor(k / 2) % 3]}, jump ${k % 2 ? "yes" : "no"}`;
+function dqnLayer(s) {
+  if (wmSel === "act") return { title: "Action selection (ε-greedy)", steps: [
+    { chip: "ε-greedy", tex: "k_t=\\begin{cases}\\arg\\max_k Q(o_t,k) & \\text{prob. }1-\\varepsilon\\\\ \\text{random }k & \\text{prob. }\\varepsilon\\end{cases},\\qquad a_t=A[k_t]",
+      items: [BV(18, "Q(o_t, ·)", "signed", { names: QNAME }), fn("argmax (ε)"), num("–", "k_t"), fn("A[k]"), BV(3, "a_t", "act", { names: ACT_NAME })] },
+  ] };
+  const lin = (k, inItem, rows, cols) => [BM(rows, cols, `W^Q_${k}`), op("·"), inItem, op("+"), BV(rows, `b^Q_${k}`), op("=")];
+  if (wmSel === "qhead") return { title: "Q head", steps: [
+    { chip: "Q head", tex: "Q(o_t,\\cdot)=W^{Q}_{3}\\,\\phi_t+b^{Q}_{3}",
+      items: [...lin(3, BV(256, "φ_t"), 18, 256), BV(18, "Q(o_t, ·)", "signed", { names: QNAME })] },
+  ] };
+  return { title: "Encoder (DQN)", steps: [
+    { chip: "Layer 1", tex: "y^{Q}_{1}=W^{Q}_{1}\\,o_t+b^{Q}_{1},\\qquad x^{Q}_{1}=\\mathrm{ReLU}(y^{Q}_{1})",
+      items: [...lin(1, V(s.obs, "o_t", "obs", "i", OBS_L), 256, 36), BV(256, "y^Q_1"), fn("ReLU"), BV(256, "x^Q_1")] },
+    { chip: "Layer 2", tex: "y^{Q}_{2}=W^{Q}_{2}\\,x^{Q}_{1}+b^{Q}_{2},\\qquad \\phi_t=\\mathrm{ReLU}(y^{Q}_{2})",
+      items: [...lin(2, BV(256, "x^Q_1"), 256, 256), BV(256, "y^Q_2"), fn("ReLU"), BV(256, "φ_t")] },
+  ] };
+}
+
 function wmLayer(s) {
+  if (dqn && DQN_KEYS.includes(wmSel)) return dqnLayer(s);
+  if (noH && ["zprior", "zpost", "rew", "ret", "dec"].includes(wmSel) && mode === "real") return { ...wmLayerNoH(s), note: "structure only · no model without h" };
+  if (noZ && ["gru", "rew", "ret", "dec"].includes(wmSel) && mode === "real") return { ...wmLayerNoZ(s), note: "structure only · no model without z" };
+  if (wmSel === "con") return continueLayer(s);
   const w = s.wm, x = init.explain, real = mode === "real", h = w.h, z = w.z;
   // 표기 규칙 (legend.js의 Symbols 표와 같음): 층 k의 가중치 · 편향 W^m_k, b^m_k, 활성화 전 y^m_k, 후 x^m_k.
   // 모듈 m: e 인코더, d 디코더, p 사전, q 사후, r 보상, R 리턴(가치), g GRU 입력. GRU 게이트는 Γ_u, Γ_r, 후보 h̃_t
@@ -756,7 +1297,7 @@ function wmLayer(s) {
         items: [M(q1.W, "W^q_2", "g", "i"), op("·"), V(q1.input, "x^q", "signed", "i"), fn("+ b^q_2, softmax"), G16(po.probs, "q(z_t | h_t, e_t)"), fn("sample"), G16(z, "z_t", "onehot")] },
     ] };
   }
-  // 출력 머리: 보상 r̂_t, 리턴(가치) R̂_t, 복원 관측 ô_t. 보상 · 리턴은 255 구간(symlog 눈금 β_k)의 확률로 예측
+  // 출력 머리: 보상 r̂_t, 가치 v̂_t (critic, 앞으로 받을 보상의 합), 복원 관측 ô_t. 보상 · 가치는 255 구간(symlog 눈금 β_k)의 확률로 예측
   const hzName = (i) => (i < 256 ? `h_t #${i + 1}` : `z_t ${ZNAME(i - 256)}`);
   // 디코더와 같은 모양으로 세 단계: 은닉층 1 · 2 (LN, SiLU) → 출력층(255 구간 점수 → 확률 → symexp)
   const binHead = (hd, m, title, chip, out, params, binWord) => {
@@ -770,11 +1311,11 @@ function wmLayer(s) {
       { chip: `${chip} 3`, tex: `\\hat ${out}_t=\\mathrm{symexp}\\Big(\\sum_{k=1}^{255}\\mathrm{softmax}(\\ell^{${m}})_k\\,\\beta_k\\Big),\\quad \\ell^{${m}}=W^{${m}}_{3}\\,x^{${m}}_{2}+b^{${m}}_{3}`,
         items: [M(l2.W, `W^${m}_3`), op("·"), V(l2.input, `x^${m}_2`, "signed", "i"), fn(`+ b^${m}_3, softmax`),
           V(hd.probs, `softmax(ℓ^${m})`, "unit", "j", { names: (k) => `bin ${k + 1} (symlog ${binWord} β = ${x.bins[k].toFixed(2)})`, values: true }),
-          fn("symexp(Σ_k · β_k)"), num(f2(hd.value), `${out === "r" ? "r̂" : "R̂"}_t`)] },
+          fn("symexp(Σ_k · β_k)"), num(f2(hd.value), `${out === "r" ? "r̂" : "v̂"}_t`)] },
     ] };
   };
   if (wmSel === "rew") return binHead(x.reward(h, z), "r", "Reward head", "Reward", "r", "263,679", "reward");
-  if (wmSel === "ret") return binHead(x.ret(h, z), "R", "Return head", "Return", "R", "263,679", "return");
+  if (wmSel === "ret") return binHead(x.ret(h, z), "v", "Value head", "Value", "v", "263,679", "value");
   const dec = x.decoder(h, z), d0 = dec.steps[0], d1 = dec.steps[1], d2 = dec.steps[2];
   return { title: "Decoder", sub: `${s.label} · 207,396 parameters`, steps: [
     { chip: "Decoder 1", tex: "y^{d}_{1}=W^{d}_{1}\\,[h_t;\\,z_t]+b^{d}_{1},\\qquad x^{d}_{1}=\\mathrm{SiLU}\\big(\\mathrm{LN}(y^{d}_{1})\\big)",
@@ -788,8 +1329,9 @@ function wmLayer(s) {
 }
 
 // Middle의 하위 단계(substep). 뇌(sim/brain.js step)가 하위 단계마다 남긴 막전위로 나머지 값을 만든다:
-//   ρ^{(k)} = tanh(max(v^{(k)}, 0)),  u^{(k)} = Wρ^{(k-1)} + I_t + θ  (u는 보여 줄 뉴런 rows만 계산)
-//   v^{(0)} = v_{t-1} (io.vPrev), v^{(k)} = io.vSub[k−1], ρ_t = ρ^{(K)}.  vs[k] = v^{(k)}, us[k] = u^{(k+1)}, rs[k] = ρ^{(k)}
+//   ρ^{(k)} = tanh(max(V^{(k)}, 0)),  u^{(k)} = Wρ^{(k-1)} + I_t + θ  (u는 보여 줄 뉴런 rows만 계산)
+//   V^{(0)} = V_{t-1} (io.vPrev), V^{(k)} = io.vSub[k−1], ρ_t = ρ^{(K)}.  vs[k] = V^{(k)}, us[k] = u^{(k+1)}, rs[k] = ρ^{(k)}
+//   막전위는 대문자 V (소문자 v̂_t는 월드모델의 가치)
 // 같은 스텝(io)이면 한 번만 계산해 둔다
 const subCache = new WeakMap();
 function brainSubsteps(io, sim, rows) {
@@ -835,8 +1377,8 @@ function brainLayer(s) {
     if (!ss) return { title: "Middle neurons · 13,144", sub: s.label, steps: [{ chip: "", tex: "" }] };
     const dv = (arr) => Float32Array.from(D.order, (id) => arr[id]), nm = { names: D.name };
     const a = dv(sim.alpha), th = dv(sim.bias), Io = dv(ss.I);
-    const vN = (k) => (k === 0 ? "v_{t-1}" : `v^{(${k})}`), rN = (k) => (k === 0 ? "ρ_{t-1}" : k === K ? "ρ_t" : `ρ^{(${k})}`);
-    const vT = (k) => (k === 0 ? "v_{t-1}" : `v^{(${k})}`), rT = (k) => (k === 0 ? "\\rho_{t-1}" : `\\rho^{(${k})}`);
+    const vN = (k) => (k === 0 ? "V_{t-1}" : `V^{(${k})}`), rN = (k) => (k === 0 ? "ρ_{t-1}" : k === K ? "ρ_t" : `ρ^{(${k})}`);
+    const vT = (k) => (k === 0 ? "V_{t-1}" : `V^{(${k})}`), rT = (k) => (k === 0 ? "\\rho_{t-1}" : `\\rho^{(${k})}`);
     const steps = [];
     for (let k = 1; k <= K; k++) {
       const v0 = dv(ss.vs[k - 1]), v1 = dv(ss.vs[k]), u = dv(ss.us[k - 1]), r0 = dv(ss.rs[k - 1]), r1 = dv(ss.rs[k]);
@@ -844,10 +1386,10 @@ function brainLayer(s) {
         { chip: "Input sum", tex: `u^{(${k})}=W\\,${rT(k - 1)}+I_t+\\theta`,
           items: [M(D.conn, "W", "i", "j"), op("·"), V(r0, rN(k - 1), "unit", "j", nm), op("+"), V(Io, "I_t", "signed", "i", nm),
             op("+"), V(th, "θ", "signed", "i", nm), op("="), V(u, `u^{(${k})}`, "signed", "i", nm)] },
-        { chip: "Membrane", tex: `v^{(${k})}=${vT(k - 1)}+\\alpha\\odot\\big(u^{(${k})}-${vT(k - 1)}\\big)`,
+        { chip: "Membrane", tex: `V^{(${k})}=${vT(k - 1)}+\\alpha\\odot\\big(u^{(${k})}-${vT(k - 1)}\\big)`,
           items: [V(v0, vN(k - 1), "signed", "i", nm), op("+"), V(a, "α", "unit", "i", nm), op("⊙"),
             V(u.map((x, i) => x - v0[i]), `u^{(${k})} − ${vN(k - 1)}`, "signed", "i", nm), op("="), V(v1, vN(k), "signed", "i", nm)] },
-        { chip: "Rate", tex: `\\rho^{(${k})}=\\tanh\\big(\\max(v^{(${k})},0)\\big)` + (k === K ? "=\\rho_t" : ""),
+        { chip: "Rate", tex: `\\rho^{(${k})}=\\tanh\\big(\\max(V^{(${k})},0)\\big)` + (k === K ? "=\\rho_t" : ""),
           items: [V(v1, vN(k), "signed", "i", nm), fn("max(0, ·), tanh"), V(r1, rN(k), "unit", "i", nm)] });
     }
     return { title: "Middle neurons · 13,144", sub: `${s.label} · all 15,000 neurons, recurrent`, steps };
@@ -870,13 +1412,14 @@ function setHTML(el, html) {
 
 // 수식 (KaTeX). 같은 수식이면 다시 그리지 않고, 칸보다 넓으면 글자를 줄인다
 function setTex(el, tex) {
-  const ready = !!window.katex;
-  if (el._tex === tex && el._ready === ready) return;
-  el._tex = tex; el._ready = ready;
+  const ready = !!window.katex, big = !!el.closest(".eq-mode"), w = el.clientWidth;
+  if (el._tex === tex && el._ready === ready && el._big === big && el._w === w) return;
+  el._tex = tex; el._ready = ready; el._big = big; el._w = w;
   el.style.fontSize = "";
+  const base = parseFloat(getComputedStyle(el).fontSize) || 12.5;   // CSS 글자 크기 (식만 크게 보일 때 24px)
   if (ready) window.katex.render(tex, el, { throwOnError: false, displayMode: false });
   else el.textContent = tex;
-  if (el.scrollWidth > el.clientWidth + 1) el.style.fontSize = `${Math.max(8.5, 12.5 * (el.clientWidth / el.scrollWidth))}px`;
+  if (el.scrollWidth > el.clientWidth + 1) el.style.fontSize = `${Math.max(8.5, base * (el.clientWidth / el.scrollWidth))}px`;
 }
 
 // ---------- 단계 구조도: 단계 버튼을 노드로, 단계 사이에 오가는 값을 화살표로 ----------
@@ -890,43 +1433,73 @@ const GRAPHS = {
     nodes: [{ col: 1 }, { col: 2 }, { col: 3 }],
     srcs: [{ label: "o_t", row: 0, to: [0] }],
     edges: [{ from: 0, to: 1, label: "x^e_1" }, { from: 1, to: 2, label: "x^e_2" }],
-    outs: [{ from: 2, label: "e_t → posterior" }],
+    outs: [{ from: 2, label: noZ ? "e_t → h_t" : "e_t → posterior" }],
   }),
   gru: () => ({
     nodes: [{ col: 1 }, { col: 2 }, { col: 3 }, { col: 4 }, { col: 5 }],
-    srcs: [{ label: "[z_{t-1}; a_{t-1}]", above: true, to: [0] }],
+    srcs: [{ label: noZ ? "[e_t; a_{t-1}]" : "[z_{t-1}; a_{t-1}]", above: true, to: [0] }],
     lanes: [{ side: "top", label: "h_{t-1}", to: [1, 2, 3, 4] }, { side: "bottom", from: 0, label: "g_t", to: [1, 2, 3] }],
     edges: [{ from: 2, to: 3, label: "Γ_r" }, { from: 3, to: 4, label: "h̃_t" }, { from: 1, to: 4, label: "Γ_u", via: "bottom2" }],
   }),
+  qenc: () => ({
+    nodes: [{ col: 1 }, { col: 2 }],
+    srcs: [{ label: "o_t", row: 0, to: [0] }],
+    edges: [{ from: 0, to: 1, label: "x^Q_1" }],
+    outs: [{ from: 1, label: "φ_t → Q head" }],
+  }),
+  qhead: () => ({
+    nodes: [{ col: 1 }],
+    srcs: [{ label: "φ_t", row: 0, to: [0] }],
+    outs: [{ from: 0, label: "Q(o_t, ·) → Action" }],
+  }),
+  act: () => ({
+    nodes: [{ col: 1 }],
+    srcs: [{ label: "Q(o_t, ·)", row: 0, to: [0] }],
+    outs: [{ from: 0, label: "a_t → game" }],
+  }),
   zprior: (m) => ({
     nodes: [{ col: 1 }, { col: 2 }],
-    srcs: [{ label: "h_t", row: 0, to: [0] }],
+    srcs: [{ label: noH ? "[z_{t-1}; a_{t-1}]" : "h_t", row: 0, to: [0] }],
     edges: [{ from: 0, to: 1, label: "x^p" }],
-    outs: [{ from: 1, label: m === "real" ? "p(ẑ_t | h_t)" : "p(ẑ_t | h_t) → z_t" }],
+    outs: [{ from: 1, label: noH ? "p(ẑ_t | z_{t-1}, a_{t-1})" : m === "real" ? "p(ẑ_t | h_t)" : "p(ẑ_t | h_t) → z_t" }],
   }),
   zpost: (m) => (m !== "real" ? null : {
     nodes: [{ col: 1 }, { col: 2 }],
-    srcs: [{ label: "[h_t; e_t]", row: 0, to: [0] }],
+    srcs: [{ label: noH ? "[z_{t-1}; a_{t-1}; e_t]" : "[h_t; e_t]", row: 0, to: [0] }],
     edges: [{ from: 0, to: 1, label: "x^q" }],
-    outs: [{ from: 1, label: "q(z_t | h_t, e_t) → z_t" }],
+    outs: [{ from: 1, label: noH ? "q(z_t | z_{t-1}, a_{t-1}, e_t) → z_t" : "q(z_t | h_t, e_t) → z_t" }],
   }),
   dec: () => ({
     nodes: [{ col: 1 }, { col: 2 }, { col: 3 }],
-    srcs: [{ label: "[h_t; z_t]", row: 0, to: [0] }],
+    srcs: [{ label: noH ? "z_t" : noZ ? "h_t" : "[h_t; z_t]", row: 0, to: [0] }],
     edges: [{ from: 0, to: 1, label: "x^d_1" }, { from: 1, to: 2, label: "x^d_2" }],
     outs: [{ from: 2, label: "ô_t" }],
   }),
   rew: () => ({
     nodes: [{ col: 1 }, { col: 2 }, { col: 3 }],
-    srcs: [{ label: "[h_t; z_t]", row: 0, to: [0] }],
+    srcs: [{ label: noH ? "z_t" : noZ ? "h_t" : "[h_t; z_t]", row: 0, to: [0] }],
     edges: [{ from: 0, to: 1, label: "x^r_1" }, { from: 1, to: 2, label: "x^r_2" }],
     outs: [{ from: 2, label: "r̂_t" }],
   }),
   ret: () => ({
     nodes: [{ col: 1 }, { col: 2 }, { col: 3 }],
+    srcs: [{ label: noH ? "z_t" : noZ ? "h_t" : "[h_t; z_t]", row: 0, to: [0] }],
+    edges: [{ from: 0, to: 1, label: "x^v_1" }, { from: 1, to: 2, label: "x^v_2" }],
+    outs: [{ from: 2, label: "v̂_t" }],
+  }),
+  // DreamerV3: Continue (Heads) · Critic (= Value 칸과 같은 단계) · Actor
+  con: () => ({
+    nodes: [{ col: 1 }, { col: 2 }, { col: 3 }],
     srcs: [{ label: "[h_t; z_t]", row: 0, to: [0] }],
-    edges: [{ from: 0, to: 1, label: "x^R_1" }, { from: 1, to: 2, label: "x^R_2" }],
-    outs: [{ from: 2, label: "R̂_t" }],
+    edges: [{ from: 0, to: 1, label: "x^c_1" }, { from: 1, to: 2, label: "x^c_2" }],
+    outs: [{ from: 2, label: "ĉ_t" }],
+  }),
+  crit: (m, k) => GRAPHS.ret(m, k),
+  pi: () => ({
+    nodes: [{ col: 1 }, { col: 2 }, { col: 3 }],
+    srcs: [{ label: "[h_t; z_t]", row: 0, to: [0] }],
+    edges: [{ from: 0, to: 1, label: "x^π_1" }, { from: 1, to: 2, label: "x^π_2" }],
+    outs: [{ from: 2, label: "a_t → game, h_{t+1}" }],
   }),
   sens: (m) => ({
     nodes: [{ col: 1 }, { col: 2 }],
@@ -941,7 +1514,7 @@ const GRAPHS = {
     return {
       nodes: [{ col: 1 }, { col: 2 }, { col: 3 }],
       srcs: [{ label: "ρ_{t-1}, I_t", row: 0, to: [0] }],
-      edges: [{ from: 0, to: 1, label: `u^{(${j + 1})}` }, { from: 1, to: 2, label: `v^{(${j + 1})}` },
+      edges: [{ from: 0, to: 1, label: `u^{(${j + 1})}` }, { from: 1, to: 2, label: `V^{(${j + 1})}` },
               { from: 2, to: 0, via: "bottom", label: `×${K} substeps`, subs: { n: K, cur: j, step: (i) => i * 3 + o } }],
       outs: [{ from: 2, label: "ρ_t → Descending" }],
       nodeOf: (kk) => kk % 3, stepOf: (node) => j * 3 + node,
@@ -961,10 +1534,52 @@ const tw = (s, size) => {
   return w;
 };
 
+// 단계 구조도의 가로 폭 (viewBox 단위). renderStepGraph의 열 배치와 같은 계산
+const SG = { NH: 20, RG: 12, FN: 11, FL: 10 };
+function stepGraphW(steps, g) {
+  const { FN, FL } = SG;
+  const nodes = g.nodes.map((n, i) => ({ col: n.col, w: tw(steps[i].chip, FN) + 18 }));
+  const edges = g.edges || [], srcs = g.srcs || [], outs = g.outs || [];
+  const nCols = Math.max(...nodes.map((n) => n.col)) + 1;
+  const colW = new Array(nCols).fill(0), gap = new Array(nCols).fill(16);
+  colW[0] = Math.max(0, ...srcs.filter((s) => !s.above).map((s) => tw(s.label, FL) + 2));
+  nodes.forEach((n) => (colW[n.col] = Math.max(colW[n.col], n.w)));
+  edges.filter((e) => !e.via).forEach((e) => { const c = nodes[e.to].col; gap[c] = Math.max(gap[c], tw(e.label, FL) + 24); });
+  if (!colW[0]) gap[1] = 0;
+  const colX = [];
+  let x = 2;
+  for (let c = 0; c < nCols; c++) { if (c > 0) x += gap[c]; colX[c] = x; x += colW[c]; }
+  const outR = Math.max(0, ...outs.map((o) => colX[nodes[o.from].col] + nodes[o.from].w + 16 + tw(o.label, FL)));
+  return Math.max(x, outR) + 4;
+}
+// 단계 구조도 크기는 모든 칸에서 같게: 가장 넓은 구조도(지금 구조의 월드모델 칸 + 뇌 세 칸)가 칸 폭에 들어가는 배율 하나를 모두에 쓴다.
+// 단계 이름(chip)은 층을 만들어야 나오므로 구조 · 모드가 바뀔 때만 한 번 모든 칸의 층을 만들어 잰다
+let stepWCache = { key: "", w: 0 };
+function maxStepGraphW() {
+  const s = source(), key = `${arch}|${mode}|${!!s?.wm}|${!!s?.io}`;
+  if (stepWCache.key === key) return stepWCache.w;
+  let w = 0;
+  const keep = [wmSel, brSel];
+  const wmKeys = dqn ? DQN_KEYS : ["enc", "gru", "zprior", "zpost", "rew", "dec", dv3 ? "con" : "ret"].filter((k) => !(noH && k === "gru") && !(noZ && (k === "zprior" || k === "zpost")));
+  try {
+    if (s?.wm && init.explain) for (const k of wmKeys) { wmSel = k; const g = GRAPHS[k]?.(mode, 0); if (g) w = Math.max(w, stepGraphW(wmLayer(s).steps, g)); }
+    if (s?.io) for (const k of ["sens", "mid", "dn"]) { brSel = k; const g = GRAPHS[k]?.(mode, 0); if (g) w = Math.max(w, stepGraphW(brainLayer(s).steps, g)); }
+    if (dv3 && s?.wm && init.explain) for (const k of DV3_LOW) { brSel = k; const g = GRAPHS[k]?.(mode, 0); if (g) w = Math.max(w, stepGraphW(dv3Layer(s).steps, g)); }
+  } catch (e) {
+    console.warn("step graph widths", e);
+  } finally {
+    [wmSel, brSel] = keep;
+  }
+  stepWCache = { key, w };
+  return w;
+}
+
 // k: 지금 단계. 노드와 단계가 일대일이 아니면(Middle) g.nodeOf · g.stepOf로 바꾼다
 function renderStepGraph(host, steps, g, k) {
-  const NH = 20, RG = 12, FN = 11, FL = 10, LINE = "#9aa1ad";
+  const { NH, RG, FN, FL } = SG, LINE = "#9aa1ad";
   const sel = g.nodeOf ? g.nodeOf(k) : k, stepOf = g.stepOf || ((i) => i);
+  // 폭은 비우기 전에 잰다 (비어 있으면 .xd-steps:empty로 숨겨져 폭이 0)
+  const hostW = host.clientWidth || host.parentNode?.clientWidth || 0;
   host.innerHTML = "";
   const nodes = g.nodes.map((n, i) => ({ col: n.col, row: n.row || 0, k: i, label: steps[i].chip, w: tw(steps[i].chip, FN) + 18 }));
   const lanes = g.lanes || [], edges = g.edges || [], srcs = g.srcs || [], outs = g.outs || [];
@@ -996,13 +1611,16 @@ function renderStepGraph(host, steps, g, k) {
   svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
   svg.setAttribute("role", "img");
   svg.setAttribute("aria-label", "Steps of this layer and the values passed between them. Click a step to show its computation.");
-  svg.style.width = `${Math.min(W, host.clientWidth || W)}px`;
+  // 식만 보일 때(eq-mode)는 구조도를 크게: 모든 칸이 같은 배율(최대 2.2, 가장 넓은 구조도가 칸 폭에 맞는 만큼)
+  const room = hostW || W, wMax = Math.max(W, maxStepGraphW());
+  const scale = host.closest(".eq-mode") ? Math.min(2.2, room / wMax) : Math.min(1, room / W);
+  svg.style.width = `${W * scale}px`;
   host.appendChild(svg);
   defs(svg);
   const mk = `url(#${svg.id}-ar)`;
   const path = (d, end = true) => el("path", { d, fill: "none", stroke: LINE, "stroke-width": 1.1, ...(end ? { "marker-end": mk } : {}) }, svg);
   // 글자 뒤에 칸 바탕색(월드모델 · 뇌 띠 색)을 깔아 선 위에 바로 쓴다
-  const BG = host.id.startsWith("wml") ? PUR.f : TEAL.f;
+  const BG = host.id.startsWith("wml") ? (dqn ? NEU.f : PUR.f) : TEAL.f;
   const tag = (cx, cy, s, anchor = "middle") => {
     const w = tw(s, FL), x0 = anchor === "middle" ? cx - w / 2 : cx;
     el("rect", { x: x0 - 2, y: cy - 6.5, width: w + 4, height: 12, fill: BG }, svg);
@@ -1076,7 +1694,8 @@ function renderStepGraph(host, steps, g, k) {
     path(`M${n.r} ${n.cy} H${n.r + 13}`);
     text(svg, n.r + 16, n.cy + 3.5, o.label, { a: "start", size: FL, fill: SUB });
   }
-  // 노드 (단계 버튼): 고른 단계는 그대로, 나머지는 흐리게 (왼쪽 그림의 칸 선택과 같은 방식)
+  // 노드 (단계 버튼): 고른 단계는 그대로, 나머지는 흐리게 (왼쪽 그림의 칸 선택과 같은 방식).
+  // 식만 보일 때(eq-mode)는 나머지를 더 흐리게 해서 고른 단계가 드러나게 한다 (style.css)
   for (const n of nodes) {
     const on = n.k === sel;
     const gr = el("g", { "data-k": stepOf(n.k), style: "cursor:pointer", class: on || !multi ? "" : "dim" }, svg);
@@ -1115,8 +1734,12 @@ function slide(which, dir) {
   const ghost = box.cloneNode(true);
   ghost.removeAttribute("id");
   for (const e of ghost.querySelectorAll("[id]")) e.removeAttribute("id");
+  // 식만 보이는 상태(eq-mode)면 숨겨 둔 행렬 그림 · 감각 막대도 사진에서 뺀다.
+  // (id를 지우면 숨기는 CSS 규칙이 안 맞아 지난 행렬 그림이 미끄러지는 동안 잠깐 보였음)
+  if (box.closest(".eq-mode")) for (const e of ghost.querySelectorAll("canvas, .xd-row, .xd-sec")) e.remove();
   const src = box.querySelectorAll("canvas"), dst = ghost.querySelectorAll("canvas");
-  src.forEach((c, i) => { if (c.width && c.height) { dst[i].width = c.width; dst[i].height = c.height; dst[i].getContext("2d").drawImage(c, 0, 0); } });
+  if (dst.length === src.length)   // 행렬 그림을 뺀 사진(eq-mode)에는 옮겨 그릴 캔버스가 없음
+    src.forEach((c, i) => { if (c.width && c.height) { dst[i].width = c.width; dst[i].height = c.height; dst[i].getContext("2d").drawImage(c, 0, 0); } });
   Object.assign(ghost.style, { position: "absolute", left: `${box.offsetLeft}px`, top: `${box.offsetTop}px`, width: `${box.offsetWidth}px`, margin: "0", pointerEvents: "none" });
   box.parentNode.appendChild(ghost);
   box._ghost = ghost;
@@ -1130,7 +1753,10 @@ function slide(which, dir) {
   };
 }
 
-const SCALE_BAR_H = 26;   // 칸 오른쪽 아래 구석 눈금 막대 자리: 막대 + 눈금 (계산 그림이 그 위까지만 오게)
+const SCALE_BAR_H = 26;
+// 행렬 연산 화면의 크기: 모든 칸 · 단계에서 같은 상자 높이와 배율 (compute_view.js drawCompute spec.fixed)
+// 배율 1: 거의 모든 단계가 이 크기로 칸 폭에 들어가고, 아주 넓은 몇 단계(GRU 게이트, Posterior 2 등)만 폭에 맞춰 조금(3~11%) 줄어든다
+const CALC_SIZE = { Hm: 140, s: 1 };   // 칸 오른쪽 아래 구석 눈금 막대 자리: 막대 + 눈금 (계산 그림이 그 위까지만 오게)
 // 층 제목 · 단계 구조도 · 수식 · 계산 그림만 그린다 (설명 글과 마우스 위치 설명 줄은 두지 않음)
 function renderSteps(which, key, layer) {
   const P = PANELS[which], k = Math.min(stepSel[key] || 0, layer.steps.length - 1), st = layer.steps[k];
@@ -1139,10 +1765,12 @@ function renderSteps(which, key, layer) {
     b.hidden = layer.steps.length < 2;
     b.disabled = +b.dataset.nav < 0 ? k <= 0 : k >= layer.steps.length - 1;
   }
-  setHTML($(P.head), head(plain(layer.title), ""));
+  setHTML($(P.head), head(plain(layer.title), layer.note ? ` · ${layer.note}` : ""));
   // 단계 구조도: 칸·단계·모드·폭이 바뀔 때만 다시 그린다
-  const graph = GRAPHS[key]?.(mode, k), host = $(P.steps);
-  const gkey = graph ? `${key}|${mode}|${k}|${host.clientWidth}|${layer.steps.map((x) => x.chip).join(",")}` : "";
+  // 단계 구조도의 노드 수가 층의 단계 수보다 많으면(칸과 층이 어긋난 순간) 구조도를 그리지 않는다
+  const g0 = GRAPHS[key]?.(mode, k), graph = g0 && g0.nodes.length <= layer.steps.length ? g0 : null, host = $(P.steps);
+  const eqOnly = !!host.closest(".eq-mode");
+  const gkey = graph ? `${key}|${mode}|${arch}|${eqOnly}|${k}|${host.clientWidth}|${layer.steps.map((x) => x.chip).join(",")}` : "";
   if (host.dataset.key !== gkey) {
     host.dataset.key = gkey;
     if (graph) renderStepGraph(host, layer.steps, graph, k);
@@ -1164,9 +1792,9 @@ function renderSteps(which, key, layer) {
     if (bar.dataset.key !== bkey) { bar.dataset.key = bkey; bar.innerHTML = scaleBarHTML(info); }
     bar.hidden = !st.items || inline;
   }
-  if (st.items) {
+  if (st.items && !eqOnly) {
     tighten(P.detail, ids, 130);
-    drawCompute(cv, { items: st.items, legend: inline, unifyGray },
+    drawCompute(cv, { items: st.items, legend: inline, unifyGray, fixed: CALC_SIZE },
       room(P.detail, ids) - (inline ? 0 : SCALE_BAR_H + 5 * Math.max(info.hue.length, info.obs.length, info.act.length)));
   } else {
     tighten(P.detail, ids, 0);
@@ -1216,7 +1844,7 @@ function setupRewardInset() {
 function renderRewardInset() {
   const box = $("wml-inset"), btn = $("wml-rnum");
   if (!box || !btn) return;
-  const f = last?.f, show = wmSel === "rew" && !!f?.wm;
+  const f = last?.f, show = wmSel === "rew" && !!f?.wm && arch === "full";
   if (!show && rewOpen) rewOpen = false;
   btn.hidden = !show;
   box.hidden = !show || !rewOpen;
@@ -1282,6 +1910,11 @@ function renderBrainDetail(s) {
   const side = $("brl-sense"), show = !!side && brSel === "sens" && stepSel.sens === 0 && !!s.obs && $("brain-detail").clientWidth - 176 >= 290;
   if (side) side.hidden = !show;
   if (show) renderSenseSide(s.obs, mode === "real");
+  if (dv3) {   // DreamerV3: 아래 칸은 Critic · Actor
+    if (!s.wm || !init.explain) { setHTML($("brl-head"), head("World model not loaded", "")); $("brl-canvas").hidden = true; return; }
+    renderSteps("br", brSel, symbolic(dv3Layer(s)));
+    return;
+  }
   renderSteps("br", brSel, brainLayer(s));
 }
 
