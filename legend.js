@@ -18,6 +18,9 @@ const COLORS = [
 const WM_SYMBOLS = [
   ["o_t", "관측: 36개 값 (먹이 냄새 왼쪽·오른쪽, CO₂ 왼쪽·오른쪽, 왼눈 16칸 + 오른눈 16칸)"],
   ["\\hat o_t", "복원한 관측 (Decoder 출력)"],
+  ["x_t,\\ \\hat x_t", "비교 구조 DreamerV3의 관측: 게임 화면 그림 (64×64×3, CNN으로 받음)과 Decoder가 다시 그린 화면"],
+  ["\\hat c_t", "DreamerV3 Continue 헤드: 에피소드가 이어질 확률"],
+  ["\\mathrm{RMS}", "RMSNorm: DreamerV3 공식 코드의 정규화 (값의 제곱평균으로 나눔)"],
   ["a_t", "행동: 전진, 회전, 점프"],
   ["r_t,\\ \\hat r_t", "실제 보상, 예측한 보상 (Reward 헤드)"],
   ["\\hat v_t", "예측한 가치(value): 지금부터 앞으로 받을 보상의 합 (Value 헤드, critic)"],

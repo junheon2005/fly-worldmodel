@@ -411,8 +411,9 @@ function buildFlow(geo) {
     // 게임 위 → Encoder 위 가운데 (o_t),  Descending(또는 Actor) 아래 가운데 → 게임 아래 (a_t)
     // 선 색: 월드모델 쪽 선은 보라, 행동 쪽(뇌 · Actor) 선은 초록. 게임과 오가는 값도 들어가는 쪽 · 나오는 쪽 색을 따른다
     //   o_t → Encoder 보라, o_t → Sensory 초록, ô_t(Decoder가 만듦) 보라, a_t · a_{t−1}(뇌 · Actor가 만듦) 초록
-    flow(tip(ribbon(svg, rounded([[gx, gT], [gx, yEo], [CM, yEo], [CM, encY]]), P), "o_t", "36", OBS,
-             lab(gx + 5, (gT + yEo) / 2 + 4, "o_t", PUR.u)), () => ["enc"]);
+    // DreamerV3는 감각 36개가 아니라 게임 화면 그림 x_t (64×64×3)를 CNN으로 받는다 (다른 기호로 구분)
+    flow(tip(ribbon(svg, rounded([[gx, gT], [gx, yEo], [CM, yEo], [CM, encY]]), P), dv3 ? "x_t" : "o_t", dv3 ? "64×64×3" : "36",
+             dv3 ? "game screen image (DreamerV3 sees pixels)" : OBS, lab(gx + 5, (gT + yEo) / 2 + 4, dv3 ? "x_t" : "o_t", PUR.u)), () => ["enc"]);
     flow(tip(ribbon(svg, rounded([[OX, yD], [OX, yDo], [11, yDo], [11, gB]]), T), "a_t", "3", ACT,
              lab(16, (gB + yDo) / 2 + 4, "a_t", TEAL.u)), () => [OUTK]);
     // 감각 입력은 둘 중 하나: 실제 플레이는 게임의 o_t(검정), 상상은 Decoder가 만든 ô_t(파랑).
@@ -470,6 +471,9 @@ function buildFlow(geo) {
       flow(tip(ribbon(svg, hc.map((x, i) => rounded(i === 1 ? [[CM, gZn[0]], [CM, headY]] : [[CM, gZn[0]], [CM, yS], [x, yS], [x, headY]], 7)).join(" "), P),
                "h_t", "256", "GRU state", lab(CM + 5, gZn[0] + 12, "h_t", PUR.u)), () => ["rew", "ret", "dec"]);
     } else {
+      // 선 설명 창의 크기: DreamerV3는 공식 size12m (h_t 2048, z_t 32×16 = 512, CNN 출력 e_t 1024), 나머지는 지금 모델 (256)
+      const DH = dv3 ? String(DV.deter) : "256", DZ = dv3 ? String(DV.stoch) : "256", DE = dv3 ? String(DV.emb) : "256";
+      const ZTXT = dv3 ? `${DV.groups} × ${DV.classes} one-hot` : "16 × 16 one-hot";
       // GRU 입력 (t−1, 속 빈 선): z_{t−1} (z_t 아래 가운데 → 안쪽 줄 XZ → h_t 위 가운데),
       // a_{t−1} (Descending 아래 가운데 → 바깥 줄 XA → 더 높이 꺾어 h_t 위 가운데): 두 길이 h_t 위 가운데로 합쳐진다.
       // 자기 칸에서 나와 자기 칸으로 돌아가는 값(h_{t−1}, ρ_{t−1})은 길을 그리지 않는다 (계산 화면에는 그대로 나옴)
@@ -483,7 +487,7 @@ function buildFlow(geo) {
       flow(tip(joinRib(svg, { approach: [[OX, yD], [OX, yDo], [XA, yDo], [XA, yB], [XJ, yB]], rA: 9, center: gruIn, color: T, prev: true }),
                "a_{t-1}", "3", "previous step's action", lab(XA - 4, lowY + bh / 2 + 4, "a_{t-1}", TEAL.u, "end")), () => [OUTK, "gru"]);
       flow(tip(joinRib(svg, { approach: [[CM, zY + bh], [CM, yZo], [XZ, yZo], [XZ, yB], [XJ, yB]], rA: 6, center: gruIn, color: P, prev: true }),
-               "z_{t-1}", "256", "previous step's z", lab(XZ + 4, zM + 4, "z_{t-1}", PUR.u)), () => ["zprior", "zpost", "gru"]);
+               "z_{t-1}", DZ, "previous step's z", lab(XZ + 4, zM + 4, "z_{t-1}", PUR.u)), () => ["zprior", "zpost", "gru"]);
       // z_t 칸이 열리면(Posterior · Prior 중 하나를 고름) 길은 작은 칸 각각의 위 가운데로 들어간다:
       //   e_t는 Posterior로만, h_t는 갈라져 Posterior · Prior 둘 다로.
       //   그래서 e_t · h_t → z_t는 닫힌 z_t로 가는 길(Encoder · h_t를 골랐을 때)과 열린 z_t로 가는 길(Posterior · Prior를 골랐을 때)을 따로 그린다
@@ -491,35 +495,35 @@ function buildFlow(geo) {
       const yP = outY(gH), yPJ = yP + 7, postIn = [[pc, yPJ], [pc, zY]];
       // e_t: Encoder 아래 가운데 → 왼쪽 줄로 h_t 칸을 비켜 내려가 → z_t 위 가운데 / 열리면 Posterior 위에서 h_t와 합쳐짐
       const eDown = [[CM, encY + bh], [CM, outY(gE)], [EL, outY(gE)]];
-      flow(tip(ribbon(svg, rounded([...eDown, [EL, inY(gH)], [CM, inY(gH)], [CM, zY]], 7), P), "e_t", "256", "encoder output",
+      flow(tip(ribbon(svg, rounded([...eDown, [EL, inY(gH)], [CM, inY(gH)], [CM, zY]], 7), P), "e_t", DE, "encoder output",
                lab(EL - 4, hY + bh / 2 + 4, "e_t", PUR.u, "end")), () => ["enc"]);
       flow(tip(joinRib(svg, { approach: [...eDown, [EL, yP], [pc, yP], [pc, yPJ]], center: postIn, color: P }),
-               "e_t", "256", "encoder output", lab(EL - 4, hY + bh / 2 + 4, "e_t", PUR.u, "end")), () => ["zpost"]);
+               "e_t", DE, "encoder output", lab(EL - 4, hY + bh / 2 + 4, "e_t", PUR.u, "end")), () => ["zpost"]);
       // h_t → z_t: 닫히면 곧게 (이름은 왼쪽에서 꺾이는 h_t → Heads · e_t를 피해 오른쪽에).
       // 열리면 yP에서 둘로 갈라져 Posterior(e_t와 합쳐짐) · Prior 위 가운데로.
       // Prior 갈래도 h_t에서 시작하는 길로 그려 갈라지기 전까지 점선 무늬가 겹친다
-      flow(tip(ribbon(svg, `M${CM} ${hY + bh} V${zY}`, P), "h_t", "256", "GRU state", lab(CM + 5, mid(hY + bh, zY), "h_t", PUR.u)), () => ["gru"]);
+      flow(tip(ribbon(svg, `M${CM} ${hY + bh} V${zY}`, P), "h_t", DH, "GRU state", lab(CM + 5, mid(hY + bh, zY), "h_t", PUR.u)), () => ["gru"]);
       flow(tip(joinRib(svg, { approach: [[CM, hY + bh], [CM, yP], [pc, yP], [pc, yPJ]], center: postIn, color: P,
                                 extra: rounded([[CM, hY + bh], [CM, yP], [qc, yP], [qc, zY]], 7) }),
-               "h_t", "256", "GRU state", lab(CM + 5, zY - 5, "h_t", PUR.u)), () => ["zprior", "zpost"]);
+               "h_t", DH, "GRU state", lab(CM + 5, zY - 5, "h_t", PUR.u)), () => ["zprior", "zpost"]);
       // h_t → Heads: h_t 아래 가운데에서 나와 gH 가운데쯤에서 왼쪽 줄(EL)로 갈라져 z_t를 비켜 내려가 Heads 위 가운데로.
       // 칸 하나를 건너뛰는 길(e_t, h_t)은 왼쪽, 이전 스텝에서 오는 길(z_{t−1}, a_{t−1})은 오른쪽이라 서로 엇갈리지 않는다.
       // e_t와 같은 줄을 쓰지만 둘이 함께 보이는 일은 없다 (e_t: Encoder · Posterior, 이 길: h_t · Heads)
       // 닫힌 Heads (h_t를 고름): Heads 위 가운데로 / 열린 Heads (Reward · Decoder · Value를 고름): z_t와 합쳐져 세 갈래로
       const hDown = [[CM, hY + bh], [CM, outY(gH)], [EL, outY(gH)]];
-      flow(tip(ribbon(svg, rounded([...hDown, [EL, inY(gZ)], [CM, inY(gZ)], [CM, headY]], 7), P), "h_t", "256", "GRU state",
+      flow(tip(ribbon(svg, rounded([...hDown, [EL, inY(gZ)], [CM, inY(gZ)], [CM, headY]], 7), P), "h_t", DH, "GRU state",
                lab(EL - 4, zM + 4, "h_t", PUR.u, "end")), () => ["gru"]);
       // z_t → Heads: 닫힌 Heads (Posterior · Prior를 고름)면 곧게. 이름은 오른쪽 위로 나가는 z_{t−1}과 왼쪽에서 들어오는 h_t를 피해 오른쪽 아래에
-      flow(tip(ribbon(svg, `M${CM} ${zY + bh} V${headY}`, P), "z_t", "256", "16 × 16 one-hot", lab(CM + 5, gZ[1] - 6, "z_t", PUR.u)),
+      flow(tip(ribbon(svg, `M${CM} ${zY + bh} V${headY}`, P), "z_t", DZ, ZTXT, lab(CM + 5, gZ[1] - 6, "z_t", PUR.u)),
            () => ["zprior", "zpost"]);
       // 열린 Heads: h_t(왼쪽 줄에서 y1 높이로 들어옴)가 z_t(위에서 곧게)와 가운데에서 합쳐져 [h_t; z_t] 한 줄이 되고,
       // y2에서 세 갈래로 나뉘어 Reward · Decoder · Value 위 가운데로 (Decoder는 곧게)
       const y1 = gZ[0] + 6, yJ = y1 + 7, y2 = Math.max(yJ + 6, gZ[1] - 13);
       const headIn = hc.map((x, i) => (i === 1 ? [[CM, yJ], [CM, headY]] : [[CM, yJ], [CM, y2], [x, y2], [x, headY]]));
       flow(tip(joinRib(svg, { approach: [...hDown, [EL, y1], [CM, y1], [CM, yJ]], center: headIn, color: P, rC: 6 }),
-               "h_t", "256", "GRU state", lab(EL - 4, zM + 4, "h_t", PUR.u, "end")), () => HEADK);
+               "h_t", DH, "GRU state", lab(EL - 4, zM + 4, "h_t", PUR.u, "end")), () => HEADK);
       flow(tip(joinRib(svg, { approach: [[CM, zY + bh], [CM, yJ]], center: headIn, color: P, rC: 6 }),
-               "z_t", "256", "16 × 16 one-hot", lab(CM + 8, gZ[0] + 10, "z_t", PUR.u)), () => HEADK);
+               "z_t", DZ, ZTXT, lab(CM + 8, gZ[0] + 10, "z_t", PUR.u)), () => HEADK);
       if (dv3) {
         // DreamerV3: Critic · Actor도 [h_t; z_t]를 받는다. 칸을 건너뛰는 길이라 다른 구조처럼 왼쪽 줄(EL)로.
         // h_t는 EL로 내려오고, z_t는 z_t~Heads 간격 가운데에서 왼쪽으로 나와 EL에서 합쳐진다.
@@ -527,9 +531,9 @@ function buildFlow(geo) {
         // 이어서 Critic을 왼쪽으로 비켜 Critic~Actor 간격 가운데에서 꺾어 Actor 위 가운데로 (아래 틀 이름은 이 줄 오른쪽에 둔다)
         const yQ = gm(...gZ), yCe = topIn(BT, critY), yAe = gm(critY + bh, actY);
         const acIn = [[[EL, yQ], [EL, yCe], [CM, yCe], [CM, critY]], [[EL, yQ], [EL, yAe], [CM, yAe], [CM, actY]]];
-        flow(tip(joinRib(svg, { approach: [...hDown, [EL, yQ]], center: acIn, color: P }), "h_t", "256", "GRU state",
+        flow(tip(joinRib(svg, { approach: [...hDown, [EL, yQ]], center: acIn, color: P }), "h_t", DH, "GRU state",
                  lab(EL - 4, zM + 4, "h_t", PUR.u, "end")), () => ["crit", "pi"]);
-        flow(tip(joinRib(svg, { approach: [[CM, zY + bh], [CM, yQ], [EL, yQ]], center: acIn, color: P }), "z_t", "256", "16 × 16 one-hot",
+        flow(tip(joinRib(svg, { approach: [[CM, zY + bh], [CM, yQ], [EL, yQ]], center: acIn, color: P }), "z_t", DZ, ZTXT,
                  lab(EL - 4, headY + bh / 2 + 4, "[h_t; z_t]", PUR.u, "end")), () => ["crit", "pi"]);
       }
     }
@@ -556,8 +560,8 @@ function buildFlow(geo) {
     D.act = box(svg, { x: CX, y: qY3, w: CW, h: bh, c: NEU, title: "Action", sub: "ε-greedy argmax" }, pw("act"));
   } else {
   // 월드모델 칸 (모두 180 × bh 직사각형)
-  W.enc = box(svg, { x: CX, y: encY, w: CW, h: bh, c: PUR, title: "Encoder", sub: "o_t → e_t" }, pw("enc"));
-  W.gru = noH ? null : box(svg, { x: CX, y: hY, w: CW, h: bh, c: PUR, title: "h_t", sub: "GRU" }, pw("gru"));
+  W.enc = box(svg, { x: CX, y: encY, w: CW, h: bh, c: PUR, title: "Encoder", sub: dv3 ? "CNN · x_t → e_t" : "o_t → e_t" }, pw("enc"));
+  W.gru = noH ? null : box(svg, { x: CX, y: hY, w: CW, h: bh, c: PUR, title: "h_t", sub: dv3 ? "block GRU" : "GRU" }, pw("gru"));
   const sy = (y) => ({ y: y + 5, h: bh - 10 });     // 작은 칸: 묶음 상자를 꽉 채움
   if (!noZ) {   // z_t 없는 구조에는 Prior · Posterior가 없다
   W.zc = groupBox(svg, { x: CX, y: zY, w: CW, h: bh, c: PUR, title: "z_t", sub: "Prior · Posterior" }, pw("zpost"));
@@ -570,9 +574,9 @@ function buildFlow(geo) {
   }
   // Heads: 출력은 칸 안에 (Reward r̂_t, Decoder ô_t, Value v̂_t)
   // DreamerV3는 논문대로 Heads = Reward · Decoder · Continue (가치 v̂_t는 아래 틀의 Critic이 맡음)
-  W.hc = groupBox(svg, { x: CX, y: headY, w: CW, h: bh, c: PUR, title: "Heads", sub: dv3 ? "r̂_t · ô_t · ĉ_t" : "r̂_t · ô_t · v̂_t" }, pw("rew"));
+  W.hc = groupBox(svg, { x: CX, y: headY, w: CW, h: bh, c: PUR, title: "Heads", sub: dv3 ? "r̂_t · x̂_t · ĉ_t" : "r̂_t · ô_t · v̂_t" }, pw("rew"));
   W.rew = subBox(svg, { x: hx[0], ...sy(headY), w: HD, c: PUR, title: "Reward", sub: "r̂_t", subSize: 10.5 }, pw("rew"));
-  W.dec = subBox(svg, { x: hx[1], ...sy(headY), w: HD, c: PUR, title: "Decoder", sub: "ô_t", subSize: 10.5 }, pw("dec"));
+  W.dec = subBox(svg, { x: hx[1], ...sy(headY), w: HD, c: PUR, title: "Decoder", sub: dv3 ? "x̂_t" : "ô_t", subSize: 10.5 }, pw("dec"));
   if (dv3) W.con = subBox(svg, { x: hx[2], ...sy(headY), w: HD, c: PUR, title: "Continue", sub: "ĉ_t", subSize: 10.5 }, pw("con"));
   else W.ret = subBox(svg, { x: hx[2], ...sy(headY), w: HD, c: PUR, title: "Value", sub: "v̂_t", subSize: 10.5 }, pw("ret"));
   W.hc.kids.push(W.rew, W.dec, dv3 ? W.con : W.ret);
@@ -1173,40 +1177,118 @@ function wmLayerNoZ(s) {
   ] };
 }
 
-// ---------- DreamerV3 칸: Continue (Heads) · Critic · Actor (아래 틀) ----------
-// Continue: 지금 모델에도 있는 머리지만 가중치는 화면용 파일(wm_weights)에 내보내지 않아 가중치 · 중간값은 빈 칸,
-//   입력 [h_t; z_t]와 출력 ĉ_t(ONNX가 내놓는 값)만 값으로 보여 준다.
-// Critic: 지금 모델의 가치 머리(critic)가 곧 DreamerV3의 critic이라 Value 칸 계산을 그대로 보여 준다.
-// Actor: DreamerV3의 MLP 정책은 학습한 것이 없어 구조만 (입력 [h_t; z_t]만 값).
-//   연속 행동 3개: 평균 μ_t = tanh(·), 표준편차 σ_t = 0.1 + 0.9 · sigmoid(·), a_t ~ N(μ_t, σ_t²)
-const HZ_NAME = (i) => (i < 256 ? `h_t #${i + 1}` : `z_t ${ZNAME(i - 256)}`);
-const hzIn = (s) => V(cat(s.wm.h, s.wm.z), "[h_t; z_t]", "signed", "i", { names: HZ_NAME });
-function blankMLP(s, m, mTex, chip) {
-  const hid = (k) => `y^{${mTex}}_{${k}}=W^{${mTex}}_{${k}}\\,${k === 1 ? "[h_t;\\,z_t]" : `x^{${mTex}}_{1}`}+b^{${mTex}}_{${k}},\\qquad x^{${mTex}}_{${k}}=${SILU}(y^{${mTex}}_{${k}})\\big)`;
-  return [
-    { chip: `${chip} 1`, tex: hid(1), items: [BM(256, 512, `W^${m}_1`), op("·"), hzIn(s), op("+"), BV(256, `b^${m}_1`), op("="), BV(256, `y^${m}_1`), fn("LN, SiLU"), BV(256, `x^${m}_1`)] },
-    { chip: `${chip} 2`, tex: hid(2), items: [BM(256, 256, `W^${m}_2`), op("·"), BV(256, `x^${m}_1`), op("+"), BV(256, `b^${m}_2`), op("="), BV(256, `y^${m}_2`), fn("LN, SiLU"), BV(256, `x^${m}_2`)] },
-  ];
-}
-function continueLayer(s) {
-  const c = s.wm.cont;
-  return { title: "Continue head", sub: s.label, steps: [...blankMLP(s, "c", "c", "Continue"),
-    { chip: "Continue 3", tex: "\\hat c_t=\\sigma\\big(W^{c}_{3}\\,x^{c}_{2}+b^{c}_{3}\\big)\\quad(\\text{probability that the episode goes on})",
-      items: [BM(1, 256, "W^c_3"), op("·"), BV(256, "x^c_2"), fn("+ b^c_3, σ"), num(c != null ? f2(c) : "–", "ĉ_t")] },
-  ] };
-}
-function dv3Layer(s) {
-  if (brSel === "crit") {
-    const keep = wmSel;
-    wmSel = "ret";
-    try { return { ...wmLayer(s), title: "Critic v(h_t, z_t)" }; } finally { wmSel = keep; }
+// ---------- DreamerV3 계산 화면 (구조만, 공식 코드 danijar/dreamerv3 기준) ----------
+// 학습한 DreamerV3가 없으므로 모든 칸이 값 없는 구조 화면이다 (a_{t−1}처럼 지금 실제로 있는 값만 숫자로).
+// 크기는 공식 설정의 작은 모델 size12m: h_t 2048, 은닉 256, z_t = 32묶음 × 16범주 (512), CNN depth 16.
+// 공식 코드와 같게: 정규화는 RMSNorm, 활성화는 SiLU, 화면 입력 x_t (64×64×3)는 CNN으로,
+//   시퀀스 모델은 h_{t−1} · z_{t−1} · a_{t−1}을 각각 임베딩한 뒤 8블록 block GRU,
+//   층 수는 Prior 2 · Posterior 1 · Reward 1 · Continue 1 · Critic 3 · Actor 3 (은닉층), Decoder는 화면을 다시 그리는 CNN.
+const DV = { deter: 2048, hidden: 256, groups: 32, classes: 16, chans: [32, 48, 64, 64] };
+DV.stoch = DV.groups * DV.classes;               // 512
+DV.emb = 4 * 4 * DV.chans[3];                    // 64 → 32 → 16 → 8 → 4: 4×4×64 = 1024
+const NAN1 = new Float32Array(1).fill(NaN);
+// 큰 빈 행렬: 칸 상자(sym)로만 그리므로 값 배열을 만들지 않는다
+const BMs = (rows, cols, label) => ({ ...M({ rows, cols, data: NAN1 }, label), blank: true, sym: true });
+const RMS_SILU = "\\mathrm{SiLU}\\big(\\mathrm{RMS}";
+// 은닉층 n개: y^m_k = W^m_k · (입력) + b^m_k,  x^m_k = SiLU(RMS(y^m_k))
+function dvHidden(m, mTex, chip, inTex, inLabel, inDim, n) {
+  const steps = [];
+  for (let k = 1; k <= n; k++) {
+    const src = k === 1 ? inTex : `x^{${mTex}}_{${k - 1}}`;
+    steps.push({ chip: `${chip} ${k}`,
+      tex: `y^{${mTex}}_{${k}}=W^{${mTex}}_{${k}}\\,${src}+b^{${mTex}}_{${k}},\\qquad x^{${mTex}}_{${k}}=${RMS_SILU}(y^{${mTex}}_{${k}})\\big)`,
+      items: [BMs(DV.hidden, k === 1 ? inDim : DV.hidden, `W^${m}_${k}`), op("·"), BV(k === 1 ? inDim : DV.hidden, k === 1 ? inLabel : `x^${m}_${k - 1}`), op("+"),
+        BV(DV.hidden, `b^${m}_${k}`), op("="), BV(DV.hidden, `y^${m}_${k}`), fn("RMS, SiLU"), BV(DV.hidden, `x^${m}_${k}`)] });
   }
-  return { title: "Actor π(a_t | h_t, z_t)", sub: s.label, steps: [...blankMLP(s, "π", "\\pi", "Actor"),
-    { chip: "Actor 3", tex: "\\mu_t=\\tanh\\big(W^{\\mu}x^{\\pi}_{2}+b^{\\mu}\\big),\\quad \\sigma_t=0.1+0.9\\,\\mathrm{sigmoid}\\big(W^{\\sigma}x^{\\pi}_{2}+b^{\\sigma}\\big),\\quad a_t\\sim\\mathcal{N}(\\mu_t,\\sigma_t^2)",
-      items: [BM(6, 256, "W^π_3"), op("·"), BV(256, "x^π_2"), fn("+ b^π_3 → μ, σ"), BV(3, "μ_t", "act", { names: ACT_NAME }),
-        BV(3, "σ_t", "unit", { names: ACT_NAME }), fn("sample"), BV(3, "a_t", "act", { names: ACT_NAME })] },
+  return steps;
+}
+const HZ_TEX = "[h_t;\\,z_t]", HZ_DIM = DV.deter + DV.stoch;
+// 255구간 twohot 출력 (보상 · 가치): 구간 점수 → softmax → symexp(Σ 확률 · β_k)
+const twohotOut = (m, chip, k, out) => ({ chip: `${chip} ${k}`,
+  tex: `\\hat ${out}_t=\\mathrm{symexp}\\Big(\\sum_{k=1}^{255}\\mathrm{softmax}(\\ell^{${m}})_k\\,\\beta_k\\Big),\\quad \\ell^{${m}}=W^{${m}}_{${k}}\\,x^{${m}}_{${k - 1}}+b^{${m}}_{${k}}`,
+  items: [BMs(255, DV.hidden, `W^${m}_${k}`), op("·"), BV(DV.hidden, `x^${m}_${k - 1}`), fn(`+ b^${m}_${k}, softmax`), BV(255, `softmax(ℓ^${m})`, "unit"),
+    fn("symexp(Σ_k · β_k)"), num("–", `${out === "r" ? "r̂" : "v̂"}_t`)] });
+function dv3WMLayer(s) {
+  const ap = s.aIn || nanArr(3);
+  if (wmSel === "enc") {
+    const shape = (side, c) => `${side}×${side}×${c}`;
+    const steps = DV.chans.map((c, i) => {
+      const k = i + 1, inSide = 64 >> i, outSide = 64 >> k, inC = i === 0 ? 3 : DV.chans[i - 1];
+      const last = k === DV.chans.length;
+      return { chip: `Conv ${k}`,
+        tex: `x^{e}_{${k}}=${RMS_SILU}\\big(\\mathrm{maxpool}_{2\\times2}(\\mathrm{conv}_{5\\times5}(${i === 0 ? "x_t" : `x^{e}_{${i}}`}))\\big)\\big)` + (last ? ",\\quad e_t=\\mathrm{flatten}(x^{e}_{4})" : ""),
+        items: [num(shape(inSide, inC), i === 0 ? "x_t" : `x^e_${i}`), fn(`conv 5×5 → ${c} ch`), fn("max-pool 2×2, RMS, SiLU"), num(shape(outSide, c), `x^e_${k}`),
+          ...(last ? [fn("flatten"), BV(DV.emb, "e_t")] : [])] };
+    });
+    return { title: "Encoder (CNN)", steps };
+  }
+  if (wmSel === "gru") {
+    const G = DV.deter;
+    return { title: "Sequence model h_t (block GRU)", steps: [
+      { chip: "Inputs", tex: `x^{h}=${RMS_SILU}(W^{h}h_{t-1})\\big),\\quad x^{z}=${RMS_SILU}(W^{z}z_{t-1})\\big),\\quad x^{a}=${RMS_SILU}(W^{a}a_{t-1})\\big)`,
+        items: [BMs(DV.hidden, DV.stoch, "W^z"), op("·"), BV(DV.stoch, "z_{t-1}"), fn("RMS, SiLU"), BV(DV.hidden, "x^z"), op(";"),
+          BMs(DV.hidden, 3, "W^a"), op("·"), V(ap, "a_{t-1}", "act", "i", { names: ACT_NAME }), fn("RMS, SiLU"), BV(DV.hidden, "x^a")] },
+      { chip: "Block hidden", tex: `y=${RMS_SILU}\\big(\\mathrm{BlockLinear}_{8}([x^{h};\\,x^{z};\\,x^{a}],\\,h_{t-1})\\big)\\big)`,
+        items: [BV(3 * DV.hidden, "[x^h; x^z; x^a]"), op("+"), BV(G, "h_{t-1}"), fn("block-linear ×8, RMS, SiLU"), BV(G, "y")] },
+      { chip: "Gates", tex: "[\\,\\Gamma_r;\\ \\tilde h;\\ \\Gamma_u\\,]=\\mathrm{BlockLinear}_{8}(y)",
+        items: [BMs(3 * G, G, "W_blk (8 blocks)"), op("·"), BV(G, "y"), op("="), BV(G, "Γ_r (pre)"), BV(G, "h̃ (pre)"), BV(G, "Γ_u (pre)")] },
+      { chip: "h_t", tex: "\\Gamma_r=\\sigma(\\cdot),\\quad \\tilde h_t=\\tanh(\\Gamma_r\\odot\\tilde h),\\quad \\Gamma_u=\\sigma(\\cdot-1),\\quad h_t=\\Gamma_u\\odot\\tilde h_t+(1-\\Gamma_u)\\odot h_{t-1}",
+        items: [BV(G, "Γ_u"), op("⊙"), BV(G, "h̃_t"), op("+"), BV(G, "1−Γ_u"), op("⊙"), BV(G, "h_{t-1}"), op("="), BV(G, "h_t")] },
+    ] };
+  }
+  // 32묶음 각각 16범주 softmax, 균등분포 1%를 섞음 (unimix)
+  if (wmSel === "zprior") return { title: "Prior p(ẑ_t | h_t)", steps: [...dvHidden("p", "p", "Prior", "h_t", "h_t", DV.deter, 2),
+    { chip: "Prior 3", tex: `p(\\hat z_t\\mid h_t)=\\mathrm{softmax}_{${DV.classes}}\\big(W^{p}_{3}\\,x^{p}_{2}+b^{p}_{3}\\big)\\ \\text{per group, 1\\% uniform mix}`,
+      items: [BMs(DV.stoch, DV.hidden, "W^p_3"), op("·"), BV(DV.hidden, "x^p_2"), fn("+ b^p_3, softmax per group"), BV(DV.stoch, "p(ẑ_t | h_t)", "unit")] }] };
+  if (wmSel === "zpost") return { title: "Posterior q(z_t | h_t, e_t)", steps: [...dvHidden("q", "q", "Posterior", "[h_t;\\,e_t]", "[h_t; e_t]", DV.deter + DV.emb, 1),
+    { chip: "Posterior 2", tex: `q(z_t\\mid h_t,e_t)=\\mathrm{softmax}_{${DV.classes}}\\big(W^{q}_{2}\\,x^{q}_{1}+b^{q}_{2}\\big)\\ \\text{per group},\\quad z_t\\sim q`,
+      items: [BMs(DV.stoch, DV.hidden, "W^q_2"), op("·"), BV(DV.hidden, "x^q_1"), fn("+ b^q_2, softmax per group"), BV(DV.stoch, "q(z_t | h_t, e_t)", "unit"), fn("sample"), BV(DV.stoch, "z_t")] }] };
+  if (wmSel === "rew") return { title: "Reward head", steps: [...dvHidden("r", "r", "Reward", HZ_TEX, "[h_t; z_t]", HZ_DIM, 1), twohotOut("r", "Reward", 2, "r")] };
+  if (wmSel === "con") return { title: "Continue head", steps: [...dvHidden("c", "c", "Continue", HZ_TEX, "[h_t; z_t]", HZ_DIM, 1),
+    { chip: "Continue 2", tex: "\\hat c_t=\\sigma\\big(W^{c}_{2}\\,x^{c}_{1}+b^{c}_{2}\\big)\\quad(\\text{probability that the episode goes on})",
+      items: [BMs(1, DV.hidden, "W^c_2"), op("·"), BV(DV.hidden, "x^c_1"), fn("+ b^c_2, σ"), num("–", "ĉ_t")] }] };
+  // Decoder: 화면을 다시 그린다. h_t(블록 선형) + z_t(MLP)를 더해 4×4×64 지도 → ×2 키우기 + conv 5×5를 거듭해 64×64×3 → sigmoid
+  return { title: "Decoder (CNN)", steps: [
+    { chip: "Decoder 1", tex: "x^{d}_{0}=\\mathrm{BlockLinear}_{8}(h_t)+\\mathrm{MLP}(z_t)\\ \\to\\ 4\\times4\\times64",
+      items: [BV(DV.deter, "h_t"), fn("block-linear ×8"), op("+"), BV(DV.stoch, "z_t"), fn("Linear, RMS, SiLU, Linear"), op("="), num("4×4×64", "x^d_0")] },
+    { chip: "Decoder 2", tex: `x^{d}_{k}=${RMS_SILU}\\big(\\mathrm{conv}_{5\\times5}(\\mathrm{upsample}_{\\times2}(x^{d}_{k-1}))\\big)\\big),\\quad k=1,2,3`,
+      items: [num("4×4×64", "x^d_0"), fn("×2, conv 5×5, RMS, SiLU"), num("8×8×64", "x^d_1"), fn("×2, conv"), num("16×16×48", "x^d_2"), fn("×2, conv"), num("32×32×32", "x^d_3")] },
+    { chip: "Decoder 3", tex: "\\hat x_t=\\mathrm{sigmoid}\\big(\\mathrm{conv}_{5\\times5}(\\mathrm{upsample}_{\\times2}(x^{d}_{3}))\\big)\\quad(64\\times64\\times3)",
+      items: [num("32×32×32", "x^d_3"), fn("×2, conv 5×5 → 3 ch, sigmoid"), num("64×64×3", "x̂_t")] },
   ] };
 }
+// 아래 칸 (Critic · Actor): 은닉층 3개 + 출력. Critic은 255구간 twohot, Actor는 연속 행동 3개의 bounded normal (σ는 0.1 ~ 1)
+function dv3Layer(s) {
+  if (brSel === "crit") return { title: "Critic v(h_t, z_t)", steps: [...dvHidden("v", "v", "Critic", HZ_TEX, "[h_t; z_t]", HZ_DIM, 3), twohotOut("v", "Critic", 4, "v")] };
+  return { title: "Actor π(a_t | h_t, z_t)", steps: [...dvHidden("π", "\\pi", "Actor", HZ_TEX, "[h_t; z_t]", HZ_DIM, 3),
+    { chip: "Actor 4", tex: "\\mu_t,\\ \\sigma_t=W^{\\pi}_{4}\\,x^{\\pi}_{3}+b^{\\pi}_{4}\\ \\ (\\sigma_t\\in[0.1,\\,1]),\\qquad a_t\\sim\\mathcal{N}(\\mu_t,\\sigma_t^2)\\ \\text{bounded to }[-1,1]",
+      items: [BMs(6, DV.hidden, "W^π_4"), op("·"), BV(DV.hidden, "x^π_3"), fn("+ b^π_4 → μ, σ"), BV(3, "μ_t", "act", { names: ACT_NAME }),
+        BV(3, "σ_t", "unit", { names: ACT_NAME }), fn("sample"), BV(3, "a_t", "act", { names: ACT_NAME })] }] };
+}
+// DreamerV3 단계 구조도 (위 계산 화면과 단계 수가 같다)
+const GRAPHS_DV3 = {
+  enc: () => ({ nodes: [{ col: 1 }, { col: 2 }, { col: 3 }, { col: 4 }], srcs: [{ label: "x_t", row: 0, to: [0] }],
+    edges: [{ from: 0, to: 1, label: "x^e_1" }, { from: 1, to: 2, label: "x^e_2" }, { from: 2, to: 3, label: "x^e_3" }], outs: [{ from: 3, label: "e_t → posterior" }] }),
+  gru: () => ({ nodes: [{ col: 1 }, { col: 2 }, { col: 3 }, { col: 4 }], srcs: [{ label: "z_{t-1}, a_{t-1}", row: 0, to: [0] }],
+    lanes: [{ side: "top", label: "h_{t-1}", to: [1, 3] }],
+    edges: [{ from: 0, to: 1, label: "x^z, x^a" }, { from: 1, to: 2, label: "y" }, { from: 2, to: 3, label: "Γ, h̃" }], outs: [{ from: 3, label: "h_t" }] }),
+  zprior: () => ({ nodes: [{ col: 1 }, { col: 2 }, { col: 3 }], srcs: [{ label: "h_t", row: 0, to: [0] }],
+    edges: [{ from: 0, to: 1, label: "x^p_1" }, { from: 1, to: 2, label: "x^p_2" }], outs: [{ from: 2, label: "p(ẑ_t | h_t)" }] }),
+  zpost: () => ({ nodes: [{ col: 1 }, { col: 2 }], srcs: [{ label: "[h_t; e_t]", row: 0, to: [0] }],
+    edges: [{ from: 0, to: 1, label: "x^q_1" }], outs: [{ from: 1, label: "q(z_t | h_t, e_t) → z_t" }] }),
+  rew: () => ({ nodes: [{ col: 1 }, { col: 2 }], srcs: [{ label: "[h_t; z_t]", row: 0, to: [0] }],
+    edges: [{ from: 0, to: 1, label: "x^r_1" }], outs: [{ from: 1, label: "r̂_t" }] }),
+  con: () => ({ nodes: [{ col: 1 }, { col: 2 }], srcs: [{ label: "[h_t; z_t]", row: 0, to: [0] }],
+    edges: [{ from: 0, to: 1, label: "x^c_1" }], outs: [{ from: 1, label: "ĉ_t" }] }),
+  dec: () => ({ nodes: [{ col: 1 }, { col: 2 }, { col: 3 }], srcs: [{ label: "h_t, z_t", row: 0, to: [0] }],
+    edges: [{ from: 0, to: 1, label: "x^d_0" }, { from: 1, to: 2, label: "x^d_3" }], outs: [{ from: 2, label: "x̂_t" }] }),
+  crit: () => ({ nodes: [{ col: 1 }, { col: 2 }, { col: 3 }, { col: 4 }], srcs: [{ label: "[h_t; z_t]", row: 0, to: [0] }],
+    edges: [{ from: 0, to: 1, label: "x^v_1" }, { from: 1, to: 2, label: "x^v_2" }, { from: 2, to: 3, label: "x^v_3" }], outs: [{ from: 3, label: "v̂_t" }] }),
+  pi: () => ({ nodes: [{ col: 1 }, { col: 2 }, { col: 3 }, { col: 4 }], srcs: [{ label: "[h_t; z_t]", row: 0, to: [0] }],
+    edges: [{ from: 0, to: 1, label: "x^π_1" }, { from: 1, to: 2, label: "x^π_2" }, { from: 2, to: 3, label: "x^π_3" }], outs: [{ from: 3, label: "a_t → game" }] }),
+};
+// 칸에 맞는 단계 구조도: DreamerV3면 위 표를, 아니면 GRAPHS를
+const graphFor = (key, k = 0) => (dv3 && GRAPHS_DV3[key] ? GRAPHS_DV3 : GRAPHS)[key]?.(mode, k);
 
 // ---------- DQN 계산 화면 (구조만) ----------
 // Q-network = Encoder (o_t (36) → 256 → φ_t (256), ReLU) + Q head (φ_t → Q(o_t, ·) (18)). 행동은 18가지로 나눔:
@@ -1236,7 +1318,7 @@ function wmLayer(s) {
   if (dqn && DQN_KEYS.includes(wmSel)) return dqnLayer(s);
   if (noH && ["zprior", "zpost", "rew", "ret", "dec"].includes(wmSel) && mode === "real") return { ...wmLayerNoH(s), note: "structure only · no model without h" };
   if (noZ && ["gru", "rew", "ret", "dec"].includes(wmSel) && mode === "real") return { ...wmLayerNoZ(s), note: "structure only · no model without z" };
-  if (wmSel === "con") return continueLayer(s);
+  if (dv3) return dv3WMLayer(s);   // DreamerV3: 공식 코드 구조 (CNN, block GRU, RMSNorm …), 구조만
   const w = s.wm, x = init.explain, real = mode === "real", h = w.h, z = w.z;
   // 표기 규칙 (legend.js의 Symbols 표와 같음): 층 k의 가중치 · 편향 W^m_k, b^m_k, 활성화 전 y^m_k, 후 x^m_k.
   // 모듈 m: e 인코더, d 디코더, p 사전, q 사후, r 보상, R 리턴(가치), g GRU 입력. GRU 게이트는 Γ_u, Γ_r, 후보 h̃_t
@@ -1487,20 +1569,7 @@ const GRAPHS = {
     edges: [{ from: 0, to: 1, label: "x^v_1" }, { from: 1, to: 2, label: "x^v_2" }],
     outs: [{ from: 2, label: "v̂_t" }],
   }),
-  // DreamerV3: Continue (Heads) · Critic (= Value 칸과 같은 단계) · Actor
-  con: () => ({
-    nodes: [{ col: 1 }, { col: 2 }, { col: 3 }],
-    srcs: [{ label: "[h_t; z_t]", row: 0, to: [0] }],
-    edges: [{ from: 0, to: 1, label: "x^c_1" }, { from: 1, to: 2, label: "x^c_2" }],
-    outs: [{ from: 2, label: "ĉ_t" }],
-  }),
-  crit: (m, k) => GRAPHS.ret(m, k),
-  pi: () => ({
-    nodes: [{ col: 1 }, { col: 2 }, { col: 3 }],
-    srcs: [{ label: "[h_t; z_t]", row: 0, to: [0] }],
-    edges: [{ from: 0, to: 1, label: "x^π_1" }, { from: 1, to: 2, label: "x^π_2" }],
-    outs: [{ from: 2, label: "a_t → game, h_{t+1}" }],
-  }),
+  // DreamerV3 칸(Continue · Critic · Actor 등)의 단계 구조도는 GRAPHS_DV3
   sens: (m) => ({
     nodes: [{ col: 1 }, { col: 2 }],
     srcs: [{ label: m === "real" ? "o_t, c_{t-1}" : "ô_t, c_{t-1}", row: 0, to: [0] }],
@@ -1562,9 +1631,9 @@ function maxStepGraphW() {
   const keep = [wmSel, brSel];
   const wmKeys = dqn ? DQN_KEYS : ["enc", "gru", "zprior", "zpost", "rew", "dec", dv3 ? "con" : "ret"].filter((k) => !(noH && k === "gru") && !(noZ && (k === "zprior" || k === "zpost")));
   try {
-    if (s?.wm && init.explain) for (const k of wmKeys) { wmSel = k; const g = GRAPHS[k]?.(mode, 0); if (g) w = Math.max(w, stepGraphW(wmLayer(s).steps, g)); }
+    if (s?.wm && init.explain) for (const k of wmKeys) { wmSel = k; const g = graphFor(k); if (g) w = Math.max(w, stepGraphW(wmLayer(s).steps, g)); }
     if (s?.io) for (const k of ["sens", "mid", "dn"]) { brSel = k; const g = GRAPHS[k]?.(mode, 0); if (g) w = Math.max(w, stepGraphW(brainLayer(s).steps, g)); }
-    if (dv3 && s?.wm && init.explain) for (const k of DV3_LOW) { brSel = k; const g = GRAPHS[k]?.(mode, 0); if (g) w = Math.max(w, stepGraphW(dv3Layer(s).steps, g)); }
+    if (dv3 && s?.wm && init.explain) for (const k of DV3_LOW) { brSel = k; const g = graphFor(k); if (g) w = Math.max(w, stepGraphW(dv3Layer(s).steps, g)); }
   } catch (e) {
     console.warn("step graph widths", e);
   } finally {
@@ -1768,7 +1837,7 @@ function renderSteps(which, key, layer) {
   setHTML($(P.head), head(plain(layer.title), layer.note ? ` · ${layer.note}` : ""));
   // 단계 구조도: 칸·단계·모드·폭이 바뀔 때만 다시 그린다
   // 단계 구조도의 노드 수가 층의 단계 수보다 많으면(칸과 층이 어긋난 순간) 구조도를 그리지 않는다
-  const g0 = GRAPHS[key]?.(mode, k), graph = g0 && g0.nodes.length <= layer.steps.length ? g0 : null, host = $(P.steps);
+  const g0 = graphFor(key, k), graph = g0 && g0.nodes.length <= layer.steps.length ? g0 : null, host = $(P.steps);
   const eqOnly = !!host.closest(".eq-mode");
   const gkey = graph ? `${key}|${mode}|${arch}|${eqOnly}|${k}|${host.clientWidth}|${layer.steps.map((x) => x.chip).join(",")}` : "";
   if (host.dataset.key !== gkey) {
