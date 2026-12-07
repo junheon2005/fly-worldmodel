@@ -40,7 +40,9 @@ const WM_SYMBOLS = [
   ["\\mathrm{LN},\\ \\mathrm{SiLU},\\ \\sigma,\\ \\odot", "LayerNorm(정규화), SiLU(y) = y·σ(y), 시그모이드, 원소끼리 곱"],
   ["Q(o_t,k)", "비교 구조 DQN: 관측 o<sub>t</sub>에서 행동 k를 하면 앞으로 받을 보상 합의 예측 (행동 18가지). 층 기호는 W<sup>Q</sup><sub>k</sub>"],
   ["\\phi_t", "DQN 인코더 출력: 관측 o<sub>t</sub>에서 뽑은 특징 (256개 값), Q head의 입력"],
-  ["\\varepsilon", "DQN 탐험 확률: 이 확률로 Q와 상관없이 아무 행동이나 고름"],
+  ["\\varepsilon", "DQN · Q-learning 탐험 확률: 이 확률로 Q와 상관없이 아무 행동이나 고름"],
+  ["\\xi_t", "비교 구조 Q-learning의 이산 상태 (72개 중 하나): 먹이 방향 d · 먹이 세기 l · CO₂ 쪽 c · 접근 신호 쪽 p로 관측을 나눈 번호. Q-table의 행"],
+  ["Q[\\xi,k],\\ \\alpha", "Q-table (72 상태 × 18 행동)과 학습률: Q ← Q + α(r + γ max Q′ − Q)"],
 ];
 const BRAIN_SYMBOLS = [
   ["\\kappa", "적응 세기: 냄새 4칸은 8, 나머지는 0"],

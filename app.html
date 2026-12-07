@@ -22,15 +22,17 @@
     <div class="hz hz-main">
       <h1>Fly World Model</h1>
       <!-- 실제 플레이 / 상상 전환 스위치는 없앴다: 왼쪽 그림에 두 길을 함께 그린다 (실제 = 검정, 상상 = 파랑) -->
-      <!-- 구조 선택 (오른쪽 Level과 같은 펼침 목록): DQN · h 없는 월드모델 · z 없는 월드모델 ·
-           지금 모델(fly-worldmodel = 월드모델 + 초파리 뇌) · 논문 DreamerV3. 비교 구조는 학습한 모델 없이 구조만 (explorer.js setArch) -->
-      <select id="arch" title="Model structure" aria-label="Model structure">
-        <option value="dqn">DQN</option>
-        <option value="noh">without h</option>
-        <option value="noz">without z</option>
-        <option value="full" selected>fly-worldmodel</option>
-        <option value="dv3">DreamerV3</option>
-      </select>
+      <!-- 구조 선택: 화살표 단계 줄 (사용자 스케치). 왼쪽부터 Q-learning → DQN → h 없는 월드모델 → z 없는 월드모델 →
+           지금 모델(fly-worldmodel = 월드모델 + 초파리 뇌) → 논문 DreamerV3. 비교 구조는 학습한 모델 없이 구조만 (explorer.js setArch).
+           처음 화면은 class="on"인 Q-learning -->
+      <nav id="arch" class="arch-steps" aria-label="Model structure">
+        <button type="button" data-v="ql" class="on" aria-pressed="true">Q-learning</button>
+        <button type="button" data-v="dqn" aria-pressed="false">DQN</button>
+        <button type="button" data-v="noh" aria-pressed="false">without h</button>
+        <button type="button" data-v="noz" aria-pressed="false">without z</button>
+        <button type="button" data-v="full" aria-pressed="false">fly-worldmodel</button>
+        <button type="button" data-v="dv3" aria-pressed="false">DreamerV3</button>
+      </nav>
       <!-- 범례 창 (legend.js): 색 · 그림 기호 · 3D 뇌 · 게임 · 수식 기호 -->
       <button id="legend-btn" class="legend-btn" aria-haspopup="dialog" title="Colors, symbols and how to read each panel">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v6"/><path d="M12 7.6v.2"/></svg>Legend
@@ -106,6 +108,8 @@
       <!-- 이전 · 다음 단계 (칸 가운데 양옆) -->
       <button class="side-nav prev" data-panel="wm" data-nav="-1" title="Previous step" aria-label="Previous step" hidden><svg viewBox="0 0 16 16"><path d="M10 3.5 5.5 8l4.5 4.5"/></svg></button>
       <button class="side-nav next" data-panel="wm" data-nav="1" title="Next step" aria-label="Next step" hidden><svg viewBox="0 0 16 16"><path d="M6 3.5 10.5 8 6 12.5"/></svg></button>
+      <!-- Q-learning · DQN 흐름 그림에서 부분을 눌러 연 계산 화면 닫기 (행렬 연산 화면이면 먼저 단계 · 식 화면으로). Esc도 같음 -->
+      <button class="qf-close" type="button" aria-label="Close the computation" title="Close (Esc)">✕</button>
       <!-- 구석 색 눈금 (compute_view.js scaleBarHTML). Prior · Posterior는 계산 그림 안에 그리므로 숨김 -->
       <div class="xd-scale" aria-hidden="true"></div>
       </section>
@@ -152,6 +156,9 @@
       <!-- 구석 색 눈금 (compute_view.js scaleBarHTML). Prior · Posterior는 계산 그림 안에 그리므로 숨김 -->
       <div class="xd-scale" aria-hidden="true"></div>
       </section>
+
+      <!-- Q-learning 구조일 때만: 게임 화면 → input → 상태 → Q-table → action → 게임의 세 입력을 띠로 잇는 그림 하나 (qflow.js) -->
+      <div class="qflow" id="qflow" hidden></div>
     </div>
 
     <!-- 오른쪽 1/3: 게임 -->

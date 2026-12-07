@@ -1,13 +1,50 @@
-// 아레나를 캔버스에 그린다 (env/fly_arena.py의 render와 같은 모습)
+// 아레나를 캔버스에 그린다 (env/fly_arena.py의 render와 같은 배치. 초파리만 삼각형 대신 실제 모양으로: fly_shape.js)
 import { ARENA, N_EYE } from "./arena.js";
 import { PAL_DARK, rgb } from "../palette.js";   // 먹이 초록, 포식자 빨강, 상상 파랑, 실제 초파리 흰색
+import { drawFly, FLY_MID, REAL_FLY, DREAM_FLY } from "./fly_shape.js";
+
+const FLY = 0.5;   // 초파리를 그리는 배율. 더듬이 끝 ~ 날개 끝이 약 7.6 mm = 예전 삼각형(길이 7, 폭 5)과 같은 크기 (사용자: 크게 그린 것은 너무 큼)
+const RES = 2;   // 캔버스 픽셀을 이만큼 촘촘하게 (초파리의 다리 · 날개가 뭉개지지 않게). 그리는 좌표는 HTML에 적은 크기 그대로
 
 export class ArenaRenderer {
   constructor(canvas) {
     this.canvas = canvas;
+    this.size = canvas.width;
+    canvas.width = canvas.height = this.size * RES;
     this.ctx = canvas.getContext("2d");
     this.bgKey = null;
     this.bg = document.createElement("canvas");
+    this.sprite = document.createElement("canvas");   // 반투명 초파리(상상)를 한 장으로 그려 두는 곳
+    this.last = null;                                 // 직전에 그린 스텝 (걸음 모양용)
+    this.gait = 0;
+  }
+
+  // 초파리 한 마리. alpha < 1이면 따로 그린 뒤 한 장으로 겹친다 (부분끼리 겹친 곳이 진해지지 않게)
+  fly([x, y], heading, scale, tone, opt = {}, alpha = 1) {
+    const put = (ctx, cx, cy) => {
+      ctx.save();
+      ctx.translate(cx, cy); ctx.rotate(-heading); ctx.scale(scale * FLY, scale * FLY);   // 화면은 y가 아래로
+      ctx.translate(FLY_MID, 0);
+      drawFly(ctx, tone, opt);
+      ctx.restore();
+    };
+    if (alpha >= 1) return put(this.ctx, x, y);
+    const w = Math.ceil(26 * scale * FLY), g = this.sprite.getContext("2d");
+    this.sprite.width = this.sprite.height = w * RES;   // 크기를 다시 주면 지워짐
+    g.scale(RES, RES);
+    put(g, w / 2, w / 2);
+    this.ctx.globalAlpha = alpha;
+    this.ctx.drawImage(this.sprite, x - w / 2, y - w / 2, w, w);
+    this.ctx.globalAlpha = 1;
+  }
+
+  // 걸음: 새 스텝에서 움직였으면(걷기 · 돌기) 다리를 번갈아, 안 움직였으면 선 자세. 같은 스텝을 다시 그리면 그대로
+  updateGait(env) {
+    const p = this.last;
+    if (p && p.steps === env.steps) return;
+    const moved = p && env.steps > p.steps && (Math.hypot(env.pos[0] - p.x, env.pos[1] - p.y) > 0.1 || Math.abs(Math.sin(env.heading - p.h)) > 0.02);
+    this.gait = moved ? (this.gait > 0 ? -1 : 1) : 0;
+    this.last = { steps: env.steps, x: env.pos[0], y: env.pos[1], h: env.heading };
   }
 
   // 냄새 배경 (먹이 초록, CO2 노랑): 먹이·CO2 위치가 바뀔 때만 다시 계산
@@ -38,8 +75,8 @@ export class ArenaRenderer {
 
   // ghostAge: 유령 경로(상상)가 몇 스텝 전 상태에서 시작했는지
   draw(env, { ghost = null, ghostAge = null } = {}) {
-    const { canvas, ctx } = this;
-    const size = canvas.width;
+    const { ctx, size } = this;
+    ctx.setTransform(RES, 0, 0, RES, 0, 0);
     const scale = size / (2 * ARENA.radius * 1.05);
     const px = (p) => [size / 2 + p[0] * scale, size / 2 - p[1] * scale];
 
@@ -58,8 +95,11 @@ export class ArenaRenderer {
     circle(env.food, ARENA.foodRadius, rgb(PAL_DARK.food));
     if (env.predator) circle(env.predator, ARENA.predatorRadius, rgb(PAL_DARK.pred));
 
-    // 유령 초파리: 상상 속 행동을 따라간 경로 (점선) + 끝 위치의 반투명 초파리
+    // 유령 초파리: 끝 위치의 반투명 초파리 + 상상 속 행동을 따라간 경로 (점선, 유령 위에)
+    const here = px(env.pos);
     if (ghost && ghost.length > 1) {
+      const end = px(ghost.at(-1));
+      this.fly(end, ghost.at(-1)[2], scale, DREAM_FLY, {}, 0.6);
       ctx.strokeStyle = rgb(PAL_DARK.dream, 0.75);
       ctx.lineWidth = 1.5;
       ctx.setLineDash([4, 3]);
@@ -82,33 +122,18 @@ export class ArenaRenderer {
         ctx.font = "11px Consolas, monospace";
         const label = ghostAge === 0 ? "imagined from now" : `imagined from ${ghostAge} steps ago`;
         const tw = ctx.measureText(label).width;
-        // 오른쪽·위가 화면 밖이면 반대쪽에 씀
-        const lx = sx + 7 + tw > size - 4 ? sx - 7 - tw : sx + 7;
-        const ly = sy - 6 < 30 ? sy + 14 : sy - 6;
-        ctx.fillText(label, lx, ly);
+        // 시작 위치의 위 · 아래로 가까운 자리부터 보며, 두 초파리와 겹치지 않고 화면 안인 첫 자리에 씀
+        const lx = Math.min(size - 4 - tw, Math.max(4, sx - tw / 2)), u = FLY * scale, far = 8 * u;
+        const clear = (y) => y > 36 && y < size - 28 && [here, end].every(([fx, fy]) =>
+          Math.hypot(fx - Math.min(lx + tw, Math.max(lx, fx)), fy - Math.min(y + 3, Math.max(y - 9, fy))) > far);
+        const dy = [-9, 18, -24, 33, -40, 49, -56, 65, -72, 81].find((d) => clear(sy + d)) ?? (sy > size / 2 ? -40 : 49);
+        ctx.fillText(label, lx, sy + dy);
       }
-      const [gx, gy, gh] = ghost.at(-1);
-      const gc = Math.cos(gh), gs = Math.sin(gh);
-      const g = (f, l) => px([gx + f * gc - l * gs, gy + f * gs + l * gc]);
-      ctx.fillStyle = rgb(PAL_DARK.dream, 0.45);
-      ctx.beginPath();
-      [g(4, 0), g(-3, 2.5), g(-3, -2.5)].forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
-      ctx.fill();
     }
 
-    // 초파리: 몸통 삼각형 + 더듬이
-    const c = Math.cos(env.heading), s = Math.sin(env.heading);
-    const at = (f, l) => px([env.pos[0] + f * c - l * s, env.pos[1] + f * s + l * c]);
-    ctx.fillStyle = rgb(PAL_DARK.real);
-    ctx.beginPath();
-    [at(4, 0), at(-3, 2.5), at(-3, -2.5)].forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
-    ctx.fill();
-    ctx.strokeStyle = "rgb(240,240,240)";
-    ctx.lineWidth = 1;
-    for (const side of [1, -1]) {
-      const [x0, y0] = at(3, 0), [x1, y1] = at(ARENA.antennaFwd, side * ARENA.antennaSide);
-      ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
-    }
+    // 초파리 (점프한 직후 두 스텝은 날개를 펼침)
+    this.updateGait(env);
+    this.fly(here, env.heading, scale, REAL_FLY, { gait: this.gait, fly: env.cooldown >= ARENA.jumpCooldown - 2 });
 
     // 상단: 좌/우 눈 접근신호
     const eyes = env.lastEyes || [];

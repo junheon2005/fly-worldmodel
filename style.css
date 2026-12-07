@@ -86,6 +86,38 @@ button:hover { border-color: #b8bec9; }
 /* 선택된 버튼은 뜻이 있는 색과 겹치지 않게 검정으로 */
 .seg button.on { background: var(--real); color: #fff; border-color: var(--real); }
 
+/* 머리줄 구조 선택: 화살표 단계 줄 (사용자 스케치: 테두리 있는 회색 화살표가 한 줄로, 앞 화살 끝이 다음 칸의 홈에 들어감).
+   모양은 clip-path. 단추 바탕 = 테두리 색, ::before(1px 안쪽, 같은 모양) = 안쪽 색. 첫 칸은 왼쪽이 곧음. 고른 칸은 .seg와 같은 검정.
+   칸 크기는 모두 같음 (사용자): 같은 너비의 격자 칸 여섯 개. 줄 전체는 제목과 Legend 사이 남는 자리를 채우되 680px까지.
+   자리가 좁으면(1280px 창 등) 칸이 같이 좁아지고 글자도 같이 작아져(아래 font-size, 최대 12.5px) 가장 긴 이름 fly-worldmodel이 들어감 */
+.arch-steps {
+  --pt: 10px;                                   /* 화살 끝(오른쪽)과 홈(왼쪽)의 깊이 */
+  flex: 1 1 0; min-width: 0; max-width: 680px; container-type: inline-size;
+  display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); align-items: center;
+  padding-left: calc(var(--pt) - 3px);          /* 아래 칸마다 왼쪽으로 당긴 만큼 (첫 칸도 똑같이 당겨 너비가 같게) */
+}
+.arch-steps button {
+  --shape: polygon(0 0, calc(100% - var(--pt)) 0, 100% 50%, calc(100% - var(--pt)) 100%, 0 100%, var(--pt) 50%);
+  position: relative; isolation: isolate; height: 28px; padding: 0 calc(var(--pt) + 5px); min-width: 0; overflow: hidden;
+  margin-left: calc(3px - var(--pt));           /* 앞 칸의 끝이 이 칸의 홈에 들어가고, 사이는 3px */
+  border: 0; border-radius: 0; background: #b8bec9; color: var(--muted); white-space: nowrap; text-align: center;
+  /* 칸 너비 ≈ 줄 너비 / 6 + 6, 글자 자리 = 칸 너비 − 30, fly-worldmodel 글자 너비 ≈ 글자 크기 × 6.73 */
+  font-size: clamp(10px, calc((100cqi - 150px) / 41), 12.5px); clip-path: var(--shape); transition: color .15s;
+}
+header.split h1, header.split .legend-btn { flex: none; white-space: nowrap; }
+/* 1100 ~ 1260px 창: 머리줄 왼쪽이 좁아 Legend는 ⓘ 그림만 남기고(이름은 title · 읽기 도구용으로 남음) 칸 안쪽 여백을 줄인다 */
+@media (min-width: 1101px) and (max-width: 1260px) {
+  header.split .legend-btn { font-size: 0; gap: 0; padding: 4px 6px; }
+  .arch-steps button { padding: 0 calc(var(--pt) + 2px); font-size: clamp(9.5px, calc((100cqi - 115px) / 41), 12.5px); }
+}
+.arch-steps button::before { content: ""; position: absolute; inset: 1px; z-index: -1; background: var(--well); clip-path: var(--shape); transition: background .15s; }
+.arch-steps button:first-child { --shape: polygon(0 0, calc(100% - var(--pt)) 0, 100% 50%, calc(100% - var(--pt)) 100%, 0 100%); }
+.arch-steps button:hover { color: var(--text); }
+.arch-steps button:hover::before { background: #e4e7ec; }
+.arch-steps button:focus-visible { outline: none; background: var(--text); }
+.arch-steps button.on { background: var(--real); color: #fff; }
+.arch-steps button.on::before { background: var(--real); }
+
 main {
   flex: 1;
   display: grid;
@@ -247,6 +279,84 @@ main.explorer { grid-template-columns: 2fr 1fr; }
 .explorer .half { padding-left: 34px; padding-right: 36px; }
 .explorer .left.banded > .half.wm { padding: 18px 40px 14px 34px; }
 .explorer .left.banded > .half.br { padding: 16px 40px 22px 34px; }
+/* Q-learning · DQN 구조 (explorer.js setArch → .left.qlmode): 왼쪽 그림 · 상세 칸 대신 흐름 그림 하나가 왼쪽 2/3을 다 씀 (qflow.js) */
+.explorer .left.qlmode > :not(.qflow) { display: none !important; }
+.explorer .left > .qflow { grid-column: 1 / -1; grid-row: 1 / span 2; background: var(--panel); position: relative; z-index: 1; min-height: 0;
+  display: flex; flex-direction: column; justify-content: flex-start; padding: 10px 18px 12px; animation: half-in .45s ease; }
+.qflow > svg { flex: 0 1 auto; width: 100%; height: auto; max-height: 100%; min-height: 0; display: block; }
+/* Q-learning 동안 게임 칸은 제목과 게임 화면만 (a_t 띠가 게임 화면 아래로 들어갈 자리). 위치 · 크기는 qflow.js가 맞춤 */
+main.explorer:has(> .left.qlmode) > .panel.game > :not(.panel-head):not(#game) { display: none !important; }
+.qflow text { font-family: "Segoe UI", system-ui, sans-serif; }
+/* 게임 칸(오른쪽 실제 게임 화면)과 그림 사이를 오가는 띠: 화면 전체에 겹친 투명한 층 (qflow.js layoutLinks) */
+svg.qf-link { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; z-index: 4; overflow: visible; animation: half-in .45s ease; }
+svg.qf-link text { font-family: "Segoe UI", system-ui, sans-serif; }
+svg.qf-link .qf-port { pointer-events: auto; cursor: help; }
+.qflow .qf-band { transition: d .32s cubic-bezier(.3, .7, .2, 1); }
+/* 영역 테두리 (Q-learning만): ξ_t 열을 따라 미끄러진다. DQN으로 바꾸면 흐려져 사라진다 */
+.qflow .qf-hl { transition: transform .4s cubic-bezier(.3, .7, .2, 1), opacity .3s; }
+.qflow .qf-hl > rect:first-child { transition: opacity .3s; }
+.qflow .qf-hl-cell { transition: opacity .25s; }
+.qflow svg.qf-still .qf-band, .qflow svg.qf-still .qf-hl, .qflow svg.qf-still .qf-hl > rect { transition: none; }
+.qflow .qf-cells rect:hover { stroke: var(--real); stroke-width: 1; }
+/* 눌러서 계산 보기 (qflow.js focusOn): 부분(data-part)을 누르면 가운데 그림(.qf-stage)이 왼쪽 끝을 축으로 가로로 찌그러지고,
+   그 안의 글자 · 게임으로 나가는 띠는 사라지며, 그 계산과 이어진 부분만 또렷하게 남는다. 닫으면 펴진 뒤 글자 · 띠가 돌아옴 */
+.qflow [data-part] { cursor: pointer; transition: opacity .3s; }
+.qflow > svg, .qflow .qf-stage { transition: transform .56s cubic-bezier(.3, .7, .2, 1); }   /* svg: 왼쪽 빈 자리로 옮김 (qflow.js placeFocus) */
+.qflow .qf-stage [stroke] { vector-effect: non-scaling-stroke; }   /* 찌그러져도 세로 테두리가 가늘어지지 않게 */
+.qflow .qf-stage text, .qflow .qf-tail { transition: opacity .25s .36s; }
+.qflow svg.qf-focus .qf-stage text, .qflow svg.qf-focus .qf-tail { opacity: 0; transition: opacity .14s; }
+.qflow svg.qf-focus .qf-dim { opacity: .2; }
+.qflow svg.qf-focus .qf-dim:hover { opacity: .5; }
+svg.qf-link { transition: opacity .25s .4s; }
+svg.qf-link.qf-off { opacity: 0; transition: opacity .14s; }
+svg.qf-link.qf-off .qf-port { pointer-events: none; }
+/* 계산 칸: 상세 칸(.half.wm)을 찌그러진 그림 오른쪽 빈 자리에 (--qf-pl: qflow.js placePanel) */
+.qflow svg.qf-focus > g:not(.qf-stage) .qf-dim { opacity: .35; }   /* 왼쪽 단계 이름은 덜 흐리게 (찌그러진 그림에서 남은 글자) */
+/*   grid-column · grid-row: auto여야 자리의 기준이 왼쪽 2/3 칸 전체 (아니면 그리드 둘째 열이 기준이 됨) */
+/*   높이는 내용만큼 (사용자: 위아래 빈 곳 줄이기), 칸 세로 가운데 (top · bottom + margin auto). 넘치면 칸 높이까지만, 안쪽이 줄어듦 */
+.explorer .left.qlmode.qf-focus > .half.wm { display: flex !important; position: absolute; z-index: 3; left: var(--qf-pl, 42%); right: 18px; top: 14px; bottom: 14px;
+  height: fit-content; max-height: calc(100% - 28px); margin: auto 0; grid-column: auto; grid-row: auto;
+  background: #f7f8fa; border: 1px solid #e1e4ea; border-radius: 12px; box-shadow: 0 6px 24px rgba(27, 30, 38, .07);
+  padding: 18px 40px 20px 34px; --sec: #5b6472; --sec-line: rgba(91, 100, 114, .2);
+  animation: qf-panel-in .42s cubic-bezier(.3, .7, .2, 1) .14s both; }
+/*   오른쪽 아래 구석 색 눈금이 보이면 그 자리만큼 아래 여백 */
+.explorer .left.qlmode.qf-focus > .half.wm:has(> .xd-scale:not([hidden])) { padding-bottom: 54px; }
+.explorer .left.qlmode.qf-focus > .half.wm > .detail { flex: 0 1 auto; }
+.explorer .left.qlmode.qf-focus > .half.wm .view[id$="-layer"]:not([hidden]) { min-height: 0; }
+.explorer .left.qlmode.qf-focus.qf-out > .half.wm { animation: qf-panel-out .18s ease both; }
+@keyframes qf-panel-in { from { opacity: 0; transform: translateX(28px); } to { opacity: 1; transform: none; } }
+@keyframes qf-panel-out { from { opacity: 1; } to { opacity: 0; transform: translateX(16px); } }
+.qf-close { display: none; position: absolute; top: 10px; right: 10px; z-index: 4; width: 26px; height: 26px; padding: 0; align-items: center; justify-content: center;
+  font-size: 13px; line-height: 1; border-radius: 50%; border: 1px solid var(--line); background: #fff; color: var(--muted); }
+.qf-close:hover { color: var(--text); border-color: #c9ced8; }
+.explorer .left.qlmode.qf-focus .qf-close { display: inline-flex; }
+.explorer .left.qlmode.qf-focus .xd-close { display: none !important; }   /* 계산 칸에서는 닫기 단추 하나 */
+/* 계산 칸 안: 식 화면(eq-mode)을 거치지 않고 단계 구조도 → 식 → 행렬 연산을 한 덩어리로 칸 세로 가운데에 (제목만 위).
+   식을 눌러도 바뀌지 않음 (explorer.js toggleCalc) */
+.explorer .left.qlmode.qf-focus > .half.wm .xd-steps { display: flex !important; margin-top: 16px; }
+.explorer .left.qlmode.qf-focus > .half.wm .xd-steps::before { font-size: 15px; font-weight: 700; margin-bottom: 10px; }
+.explorer .left.qlmode.qf-focus > .half.wm .xd-steps g.dim { opacity: .2; }
+.explorer .left.qlmode.qf-focus > .half.wm .xd-steps g.dim:hover { opacity: .6; }
+.explorer .left.qlmode.qf-focus > .half.wm .xd-slide { flex: none; margin-bottom: 0; text-align: center; }
+.explorer .left.qlmode.qf-focus > .half.wm .xd-tex { font-size: 15px; padding: 10px 0 6px; margin-top: 16px; cursor: default; }
+.explorer .left.qlmode.qf-focus > .half.wm .xd-tex:hover { background: none; }
+.explorer .left.qlmode.qf-focus > .half.wm .xd-slide > #wml-canvas { margin: 12px 0 0; }
+@media (prefers-reduced-motion: reduce) {
+  .qflow > svg, .qflow .qf-stage, .qflow .qf-stage text, .qflow .qf-tail, .qflow [data-part], svg.qf-link { transition: none; }
+  .explorer .left.qlmode.qf-focus > .half.wm, .explorer .left.qlmode.qf-focus.qf-out > .half.wm { animation: none; }
+}
+/* Q-learning ↔ DQN: 같은 그림에서 가운데 단계만 겹쳐 바뀐다 (먼저 사라진 뒤 나타남) */
+.qflow .qf-only-ql, .qflow .qf-only-dqn { transition: opacity .3s ease; }
+.qflow svg.qf-dqn .qf-only-ql, .qflow svg:not(.qf-dqn) .qf-only-dqn { opacity: 0; pointer-events: none; }
+.qflow svg.qf-dqn .qf-only-dqn, .qflow svg:not(.qf-dqn) .qf-only-ql { transition-delay: .2s; }
+@media (prefers-reduced-motion: reduce) { .qflow .qf-band, .qflow .qf-hl, .qflow .qf-hl > rect, .qflow .qf-hl-cell, .qflow .qf-only-ql, .qflow .qf-only-dqn { transition: none; } }
+/* 좁은 화면 (게임 칸이 아래로): 그림이 줄어들지 않게 칸이 그림 높이만큼 커진다 */
+@media (max-width: 1100px) {
+  .explorer .left.qlmode { min-height: auto; }
+  main.explorer:has(> .left.qlmode) { overflow-y: auto; grid-auto-rows: max-content; }   /* 게임 칸은 그 아래로 (스크롤) */
+  .explorer .left > .qflow { grid-row: auto; min-height: auto; }
+  .qflow > svg { flex: none; max-height: none; }
+}
 /* 계산 화면 제목 줄: 왼쪽 제목, 오른쪽 위에는 Reward head일 때만 예측 · 실제 보상 문구.
    문구를 누르면 그 아래로 그래프 창이 계산 그림 위에 겹쳐 뜬다 (explorer.js renderRewardInset) */
 .xd-toprow { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; position: relative; }

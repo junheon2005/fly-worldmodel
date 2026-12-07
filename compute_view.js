@@ -14,6 +14,7 @@
 // cells: vec 칸 높이를 고르지 않게 그린다 { big: [크게 그릴 칸], gapsBefore: [앞에 간격을 둘 칸] }.
 //        관측 36칸에서 냄새 4칸을 키우고 먹이 / CO₂ / 왼눈 / 오른눈 사이를 띄우는 데 쓴다. 같은 화면의 관측 벡터는 모두 같은 cells를 줘야 줄이 맞는다
 // segs: vec 왼쪽에 칸 구간 이름을 붙인다 [{ from, to, label, c }]. 한 칸짜리는 칸 옆에, 긴 구간은 괄호 선 옆에 쓴다
+// off: kind "obs" vec이 관측 36칸의 일부(o_t[off], o_t[off + 1], …)일 때 시작 번호. 칸 색을 그 자리의 감각 색으로
 import { PAL, PALE, rgb, shade } from "./palette.js";
 
 const INK = rgb(PAL.real), SUB = "#646b7a", EDGE = "#cfd4dc", HI = rgb(PAL.real);
@@ -398,7 +399,7 @@ function drawOp(ctx, s, cx, cy) {
 // 칸 색 (공통 눈금): 감각 · 행동 값은 그 색의 진하기, 나머지는 회색
 function cellColor(it, i, v) {
   if (it.hue) return hueCol(it.hue(i), v);
-  if (it.kind === "obs") return unifyGray ? hueCol(SENSE(i), v) : obsCol(SENSE(i), v);
+  if (it.kind === "obs") { const c = SENSE(i + (it.off || 0)); return unifyGray ? hueCol(c, v) : obsCol(c, v); }   // off: 관측의 일부(o_t[off …])일 때 그 감각 색
   if (it.kind === "act") return actCol(ACT(i), v);
   if (isUnit(it)) return unitCol(v);
   return valCol(v);
