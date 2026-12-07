@@ -467,10 +467,10 @@ function build() {
   // 왼쪽 단계 이름 (a 이름 · b 크기 · c DQN에서 무엇을 바꿨는지). 두 구조가 같이 쓰는 이름은 tAll, 다른 것은 tQL · tDQN.
   // 이름도 누를 수 있다 (그 줄의 계산). part = 그 줄의 부분 (계산 화면에서 그 줄이 흐려지고 또렷해지는 것도 그림과 같이)
   const label = (y, part, a, b, p = tAll, c) => {
-    const g = el("g", { "data-part": part }, p);
+    const g = el("g", { "data-part": part, "font-style": "italic" }, p);   // 이름 · 크기 · 설명 모두 이탤릭 (사용자: 통일)
     if (a) text(g, LX, y, a, { size: 12.5, w: 600, fill: NEU_T, a: "end" });
     const t = b != null ? text(g, LX, y + 15, b, { size: 11, fill: SUB, a: "end" }) : null;
-    if (c) text(g, LX, y + 29, c, { size: 10, fill: "#8d94a3", a: "end" }).setAttribute("font-style", "italic");
+    if (c) text(g, LX, y + 29, c, { size: 10, fill: "#8d94a3", a: "end" });
     return t;
   };
   label(IN.cy + 8, "in", "input", "o_t · 36");
