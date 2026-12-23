@@ -101,8 +101,8 @@ button:hover { border-color: #b8bec9; }
   position: relative; isolation: isolate; height: 28px; padding: 0 calc(var(--pt) + 5px); min-width: 0; overflow: hidden;
   margin-left: calc(3px - var(--pt));           /* 앞 칸의 끝이 이 칸의 홈에 들어가고, 사이는 3px */
   border: 0; border-radius: 0; background: #b8bec9; color: var(--muted); white-space: nowrap; text-align: center;
-  /* 칸 너비 ≈ 줄 너비 / 6 + 6, 글자 자리 = 칸 너비 − 30, fly-worldmodel 글자 너비 ≈ 글자 크기 × 6.73 */
-  font-size: clamp(10px, calc((100cqi - 150px) / 41), 12.5px); clip-path: var(--shape); transition: color .15s;
+  /* 칸 너비 ≈ 줄 너비 / 6 + 6, 글자 자리 = 칸 너비 − 30, 가장 긴 "DreamerV3 2023"(연도 포함) 글자 너비 ≈ 글자 크기 × 6.84 */
+  font-size: clamp(10px, calc((100cqi - 150px) / 42), 12.5px); clip-path: var(--shape); transition: color .15s;
 }
 header.split h1, header.split .legend-btn { flex: none; white-space: nowrap; }
 /* 1100 ~ 1260px 창: 머리줄 왼쪽이 좁아 Legend는 ⓘ 그림만 남기고(이름은 title · 읽기 도구용으로 남음) 칸 안쪽 여백을 줄인다 */
@@ -117,6 +117,8 @@ header.split h1, header.split .legend-btn { flex: none; white-space: nowrap; }
 .arch-steps button:focus-visible { outline: none; background: var(--text); }
 .arch-steps button.on { background: var(--real); color: #fff; }
 .arch-steps button.on::before { background: var(--real); }
+/* 처음 나온 해: 이름 옆에 작고 옅게 */
+.arch-steps .yr { font-size: .72em; opacity: .62; margin-left: .1em; font-variant-numeric: tabular-nums; }
 
 main {
   flex: 1;

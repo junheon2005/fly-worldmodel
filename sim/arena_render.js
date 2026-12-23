@@ -1,9 +1,9 @@
-// 아레나를 캔버스에 그린다 (env/fly_arena.py의 render와 같은 배치. 초파리만 삼각형 대신 실제 모양으로: fly_shape.js)
+// 아레나를 캔버스에 그린다 (env/fly_arena.py의 render와 같은 배치. 초파리만 삼각형 대신 그림으로: fly_shape.js)
 import { ARENA, N_EYE } from "./arena.js";
 import { PAL_DARK, rgb } from "../palette.js";   // 먹이 초록, 포식자 빨강, 상상 파랑, 실제 초파리 흰색
 import { drawFly, FLY_MID, REAL_FLY, DREAM_FLY } from "./fly_shape.js";
 
-const FLY = 0.5;   // 초파리를 그리는 배율. 더듬이 끝 ~ 날개 끝이 약 7.6 mm = 예전 삼각형(길이 7, 폭 5)과 같은 크기 (사용자: 크게 그린 것은 너무 큼)
+const FLY = 0.68;  // 초파리를 그리는 배율. 더듬이 끝 ~ 날개 끝이 약 7.6 mm = 예전 삼각형(길이 7, 폭 5)과 같은 크기 (사용자: 크게 그린 것은 너무 큼)
 const RES = 2;   // 캔버스 픽셀을 이만큼 촘촘하게 (초파리의 다리 · 날개가 뭉개지지 않게). 그리는 좌표는 HTML에 적은 크기 그대로
 
 export class ArenaRenderer {

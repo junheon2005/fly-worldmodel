@@ -26,12 +26,13 @@
            지금 모델(fly-worldmodel = 월드모델 + 초파리 뇌) → 논문 DreamerV3. 비교 구조는 학습한 모델 없이 구조만 (explorer.js setArch).
            처음 화면은 class="on"인 Q-learning -->
       <nav id="arch" class="arch-steps" aria-label="Model structure">
-        <button type="button" data-v="ql" class="on" aria-pressed="true">Q-learning</button>
-        <button type="button" data-v="dqn" aria-pressed="false">DQN</button>
+        <!-- 연도 (교수님: 수업 보조이니 연도 · 간단한 역사): 처음 나온 해. 마우스를 올리면 출처 -->
+        <button type="button" data-v="ql" class="on" aria-pressed="true" title="Q-learning: Watkins, 1989">Q-learning <span class="yr">1989</span></button>
+        <button type="button" data-v="dqn" aria-pressed="false" title="Deep Q-Network: Mnih et al., 2013 (Nature 2015)">DQN <span class="yr">2013</span></button>
         <button type="button" data-v="noh" aria-pressed="false">without h</button>
         <button type="button" data-v="noz" aria-pressed="false">without z</button>
         <button type="button" data-v="full" aria-pressed="false">fly-worldmodel</button>
-        <button type="button" data-v="dv3" aria-pressed="false">DreamerV3</button>
+        <button type="button" data-v="dv3" aria-pressed="false" title="DreamerV3: Hafner et al., 2023 (Nature 2025)">DreamerV3 <span class="yr">2023</span></button>
       </nav>
       <!-- 범례 창 (legend.js): 색 · 그림 기호 · 3D 뇌 · 게임 · 수식 기호 -->
       <button id="legend-btn" class="legend-btn" aria-haspopup="dialog" title="Colors, symbols and how to read each panel">
