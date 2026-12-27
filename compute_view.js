@@ -232,8 +232,8 @@ export function matrixImage(m) {
       const t = Math.max(0, fScale(m.data[k])), col = t > 0 ? m.hue(Math.floor(k / m.cols), k % m.cols) : PALE;
       for (let ch = 0; ch < 3; ch++) img.data[4 * k + ch] = Math.round(PALE[ch] + (col[ch] - PALE[ch]) * t);
     } else {
-      const t = 0.5 + 0.46 * fScale(m.data[k]);
-      for (let ch = 0; ch < 3; ch++) img.data[4 * k + ch] = Math.round(LIGHT[ch] + (PAL.real[ch] - LIGHT[ch]) * t);
+      const t = 0.5 + 0.46 * fScale(m.data[k]), none = Number.isNaN(m.data[k]);   // NaN = 값이 없는 칸 (Q-table에서 안 가 본 상태)
+      for (let ch = 0; ch < 3; ch++) img.data[4 * k + ch] = none ? [243, 243, 247][ch] : Math.round(LIGHT[ch] + (PAL.real[ch] - LIGHT[ch]) * t);
     }
     img.data[4 * k + 3] = 255;
   }
@@ -257,7 +257,7 @@ function layout(items, W, Hm, opt = {}) {
     // 칸 상자(sym): 벡터는 [처음 2개, ⋮, 마지막] 4칸, 행렬은 같은 방식의 4×4 칸
     if (it.sym && (it.t === "vec" || it.t === "mat")) {
       const cw = symCellW(ctx, compact);
-      return { w: it.t === "vec" ? cw : symColW(it.m.cols, cw, compact).reduce((a, b) => a + b, 0), h: symIdx(it.t === "vec" ? it.v.length : it.m.rows).length * cell };
+      return { w: it.t === "vec" ? cw : symColW(it.m.cols, cw, compact).reduce((a, b) => a + b, 0), h: symIdx(it.t === "vec" ? it.v.length : it.m.rows, it.pick).length * cell };
     }
     if (it.t === "vec") { const n = it.v.length; return { w: isSmall(n) ? 40 : 12, h: it.cells ? Math.min(Hm, Math.max(len(n), 130)) : len(n) }; }
     if (it.t === "grid") { const s = Math.min(Hm, 112); return { w: s, h: s }; }
@@ -477,7 +477,9 @@ function drawVec(ctx, p, hv) {
 const NUM_FONT = 10.5, NUM_FONT_C = 9.5;
 const ellW = (compact) => (compact ? 12 : 16);
 const fmt2 = (v) => (v < 0 ? "−" : "") + Math.abs(v).toFixed(Math.abs(v) >= 100 ? 0 : Math.abs(v) >= 10 ? 1 : 2);
-const symIdx = (n) => (n > 4 ? [0, 1, -1, n - 1] : [...Array(n).keys()]);   // −1 = 줄임표 칸
+//   it.pick = 꼭 보일 첨자 (Q에서 고른 행동 k_t): 그 칸이 늘 들어가게 5칸으로, 검은 테두리 (구조 그림의 고른 칸과 같은 표시)
+const symIdx = (n, pick) => (n <= 4 ? [...Array(n).keys()] : pick == null ? [0, 1, -1, n - 1]
+  : pick <= 2 ? [0, 1, 2, -1, n - 1] : pick >= n - 3 ? [0, -1, n - 3, n - 2, n - 1] : [0, -1, pick, -1, n - 1]);   // −1 = 줄임표 칸
 function symCellW(ctx, compact) {
   ctx.font = `${compact ? NUM_FONT_C : NUM_FONT}px Segoe UI`;
   return compact ? Math.max(30, ctx.measureText("−0.00").width + 6) : Math.max(38, ctx.measureText("−0.00").width + 12);
@@ -501,9 +503,10 @@ function drawSym(ctx, p, hv) {
   const { it, x, y, w, h } = p, font = `${p.compact ? NUM_FONT_C : NUM_FONT}px Segoe UI`;
   ctx.font = font;
   if (it.t === "vec") {
-    const rows = symIdx(it.v.length), ch = h / rows.length;
+    const rows = symIdx(it.v.length, it.pick), ch = h / rows.length;
     rows.forEach((i, r) => (i < 0 ? ellCell(ctx, x, y + r * ch, w, ch, "⋮") : numCell(ctx, it, x, y + r * ch, w, ch, it.v[i], i)));
     ctx.strokeStyle = FRAME; ctx.lineWidth = FRAME_W; ctx.strokeRect(x - 0.5, y - 0.5, w + 1, h + 1);
+    if (it.pick != null) { ctx.strokeStyle = INK; ctx.lineWidth = 1.6; ctx.strokeRect(x - 2, y + rows.indexOf(it.pick) * ch - 1.5, w + 4, ch + 2.4); }
     if (hv && it.space && hv.space === it.space) { const r = symRow(rows, hv.idx); if (r >= 0) outline(ctx, x - 1.5, y + r * ch - 1, w + 3, ch + 2); }
     return;
   }
@@ -526,8 +529,7 @@ function drawSym(ctx, p, hv) {
 function symRow(idx, k) {
   const r = idx.indexOf(k);
   if (r >= 0) return r;
-  const e = idx.indexOf(-1);
-  return e >= 0 && k > idx[e - 1] && k < idx[e + 1] ? e : -1;
+  return idx.findIndex((v, i) => v < 0 && k > idx[i - 1] && k < idx[i + 1]);
 }
 // 차원 순서쌍: 상자 바로 아래 가운데
 function drawDims(ctx, p, dm) {
@@ -596,8 +598,8 @@ export function hitCompute(cv, px, py) {
     if (px < x - 2 || px >= x + w + 2 || py < y || py >= y + h) continue;
     if (it.sym) {
       // 칸 상자: 보이는 칸의 첨자 (줄임표 칸은 강조하지 않음)
-      const rows = symIdx(it.t === "vec" ? it.v.length : it.m.rows), r = Math.min(rows.length - 1, Math.floor(((py - y) / h) * rows.length));
-      if (it.t === "vec") return rows[r] < 0 ? null : { space: it.space, idx: rows[r], text: "" };
+      const rows = symIdx(it.t === "vec" ? it.v.length : it.m.rows, it.pick), r = Math.min(rows.length - 1, Math.floor(((py - y) / h) * rows.length));
+      if (it.t === "vec") return rows[r] < 0 ? null : { space: it.space, idx: rows[r], text: it.pick == null ? "" : `${plain(it.label)} · ${it.names(rows[r])} · ${fmt(it.v[rows[r]])}` };
       const cws = symColW(it.m.cols, symCellW(measureCtx, p.compact), p.compact), cols = symIdx(it.m.cols);
       let c = 0, acc = x;
       while (c < cws.length - 1 && px >= acc + cws[c]) acc += cws[c++];

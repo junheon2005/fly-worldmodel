@@ -7,6 +7,7 @@ import { WMExplain } from "./wm_explain.js";
 import { FlyArena, N_EYE, seededRng, ARENA } from "./arena.js";
 import { ArenaRenderer } from "./arena_render.js";
 import { rulePolicy } from "./policies.js";
+import { loadAgents } from "./agents.js";
 
 const FPS = 20;
 const HORIZON = 15;         // 상상 길이
@@ -35,6 +36,7 @@ function dreamPath(pose, actions) {
 export class LocalSession {
   static async create(base, gameCanvas, onStatus = () => {}) {
     onStatus("Loading connectome brain…");
+    const agents = loadAgents(base);   // 학습한 Q-learning · DQN (작아서 뇌와 함께)
     const brain = await FlyBrain.load(base);
     let wm = null;
     try {
@@ -54,6 +56,7 @@ export class LocalSession {
     const s = new LocalSession(brain, wm, gameCanvas);
     s.explain = explain;
     s.sense = sense;
+    s.agents = await agents;
     return s;
   }
 
@@ -63,6 +66,8 @@ export class LocalSession {
     this.env = new FlyArena({ level: 0, rng: seededRng(Date.now() & 0xffff) });
     this.renderer = new ArenaRenderer(gameCanvas);
     this.mode = "brain";
+    this.agents = {};
+    this.player = null;        // 뇌 대신 게임을 하는 학습한 모델 ("ql" | "dqn", main.js가 보이는 구조에 맞춰 정함). null이면 뇌
     this.paused = false;
     this.speed = 1;
     this.keys = { up: 0, down: 0, left: 0, right: 0, space: 0 };
@@ -89,7 +94,7 @@ export class LocalSession {
       // 하행뉴런 → 행동 읽기 가중치 (층 화면에서 뉴런별 기여도 계산용)
       readout: { neurons: Array.from(this.brain.readout_neurons), w: this.brain.readout_w, b: Array.from(this.brain.readout_b) },
       // 계산 화면용 (브라우저 실행에서만): 뇌 시뮬레이션 배열과 월드모델 가중치
-      sim: this.brain, explain: this.explain || null, sense_share: this.sense || null,
+      sim: this.brain, explain: this.explain || null, sense_share: this.sense || null, agents: this.agents,
     };
   }
 
@@ -113,6 +118,7 @@ export class LocalSession {
   // 진행 중인 상상이 사라지거나 뇌 상태가 섞이는 일을 막기 위해서다.
   command(cmd, value) {
     if (cmd === "mode") this.mode = value;
+    else if (cmd === "player") this.player = this.agents[value] ? value : null;
     else if (cmd === "pause") this.paused = !!value;
     else if (cmd === "speed") this.speed = +value;
     else if (cmd === "keys") Object.assign(this.keys, value);
@@ -221,8 +227,10 @@ export class LocalSession {
     const { rate } = this.brain.step(obs);
     const brainIO = brainOutputs(this.brain, ioBefore);
     const brainAction = this.brain.action();
+    // Q-learning · DQN 구조에서는 그 모델이 행동을 고름 (뇌 · 월드모델은 계속 계산해 두어 다른 구조로 바꿔도 이어짐)
+    const agent = this.player ? this.agents[this.player].choose(obs) : null;
     let action;
-    if (this.mode === "brain") action = brainAction;
+    if (this.mode === "brain") action = agent ? agent.action : brainAction;
     else if (this.mode === "rule") action = rulePolicy(obs);
     else {
       const k = this.keys;
@@ -255,7 +263,7 @@ export class LocalSession {
     for (let i = 0; i < rate.length; i++) rates[i] = Math.min(255, rate[i] * 255);
     const frame = {
       type: "frame", episode: this.episode, step: shown.step, mode: this.mode, level: this.env.level,
-      rates, obs: Array.from(obs), action, brain_action: brainAction, actionApplied: !terminal, cooldown: view.cooldown,
+      rates, obs: Array.from(obs), action, agent, brain_action: brainAction, actionApplied: !terminal, cooldown: view.cooldown,
       reward: shown.reward, total: shown.total, score: shown.score, events: shown.events,
       done: terminal, wm: wmInfo, brain_io: brainIO,
       clamped: [...this.clamped],

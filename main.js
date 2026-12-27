@@ -4,6 +4,7 @@ import { createBrainView, GROUP_SWATCH, GROUP_LABELS, LEGEND } from "./brain.js"
 import { setupExplorer, explorerFrame } from "./explorer.js";
 import { PAL, rgb, shade } from "./palette.js";
 import { setupLegend } from "./legend.js";
+import { setupTutorial } from "./tutorial.js";
 
 const $ = (id) => document.getElementById(id);
 const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -527,7 +528,24 @@ function onInit(msg) {
       viewMode = m === "dream" ? "dream" : "live";
       document.querySelectorAll("#brain-mode button").forEach((x) => x.classList.toggle("on", x.dataset.v === viewMode));
     },
+    // Q-learning · DQN 구조에서는 뇌 대신 학습한 그 모델이 게임을 한다 (sim/agents.js)
+    onArch: (a) => {
+      player = AGENT[a] && msg.agents?.[a] ? a : null;
+      local?.command("player", player);
+      showWho();
+    },
   });
+}
+
+// 누가 게임을 하는지: 게임 칸 제목 오른쪽 글자 · 머리줄의 조종 단추 이름
+const AGENT = { ql: "Q-learning agent", dqn: "DQN agent" };
+let player = null, control = "brain";
+function showWho() {
+  $("game-info").textContent = control === "brain" && player ? `Trained ${AGENT[player]}` : { brain: "Connectome brain", rule: "Rule-based", human: "Keyboard" }[control];
+  const b = $("arch") && document.querySelector('#mode button[data-mode="brain"]');
+  if (!b) return;
+  b.textContent = player ? "Agent" : "Brain";
+  b.title = player ? `The trained ${AGENT[player]} plays` : "The connectome brain plays";
 }
 
 // ---------- 버튼 연결: 3D 뇌 보기 전환, (legacy.html) 믿음 고정 ----------
@@ -617,7 +635,8 @@ function onFrame(f) {
   $("total").textContent = f.total.toFixed(1);
   $("step").textContent = f.step;
   $("episode").textContent = f.episode;
-  $("game-info").textContent = { brain: "Connectome brain", rule: "Rule-based", human: "Keyboard" }[f.mode];
+  control = f.mode;
+  showWho();
   if (document.activeElement !== $("level")) $("level").value = String(f.level);
   const names = { food: "Ate food +10", escaped: "Escaped +2", caught: "Caught −10" };
   for (const ev of f.events) {
@@ -650,6 +669,8 @@ function connect() {
 document.querySelectorAll("#mode button").forEach((b) => b.addEventListener("click", () => {
   document.querySelectorAll("#mode button").forEach((x) => x.classList.toggle("on", x === b));
   send("mode", b.dataset.mode);
+  control = b.dataset.mode;
+  if (init) showWho();
   $("hint").style.display = b.dataset.mode === "human" ? "block" : "none";
   b.blur();      // 키보드 모드에서 Space(점프)가 이 버튼을 다시 누르지 않게
 }));
@@ -738,6 +759,7 @@ async function startLocal() {
 }
 
 setupLegend();
+setupTutorial();   // 기본 화면(Q-learning)은 빈 화면에서 시작하는 단계별 튜토리얼부터 (재생 단추가 연결된 뒤에)
 
 if (document.body.dataset.source === "local") startLocal();
 else connect();

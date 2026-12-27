@@ -29,8 +29,8 @@
         <!-- 연도 (교수님: 수업 보조이니 연도 · 간단한 역사): 처음 나온 해. 마우스를 올리면 출처 -->
         <button type="button" data-v="ql" class="on" aria-pressed="true" title="Q-learning: Watkins, 1989">Q-learning <span class="yr">1989</span></button>
         <button type="button" data-v="dqn" aria-pressed="false" title="Deep Q-Network: Mnih et al., 2013 (Nature 2015)">DQN <span class="yr">2013</span></button>
-        <button type="button" data-v="noh" aria-pressed="false">without h</button>
         <button type="button" data-v="noz" aria-pressed="false">without z</button>
+        <button type="button" data-v="noh" aria-pressed="false">without h</button>
         <button type="button" data-v="full" aria-pressed="false">fly-worldmodel</button>
         <button type="button" data-v="dv3" aria-pressed="false" title="DreamerV3: Hafner et al., 2023 (Nature 2025)">DreamerV3 <span class="yr">2023</span></button>
       </nav>
@@ -56,7 +56,7 @@
         </button>
       </div>
       <div class="seg" id="mode" title="Who controls the fly">
-        <button data-mode="brain" class="on" title="The connectome brain plays">Brain</button>
+        <button data-mode="brain" class="on" title="The trained agent plays">Agent</button>
         <button data-mode="human" title="You play with the arrow keys and Space">Keyboard</button>
       </div>
       <select id="level" title="Level">
@@ -154,6 +154,8 @@
       <!-- 이전 · 다음 단계 (칸 가운데 양옆) -->
       <button class="side-nav prev" data-panel="br" data-nav="-1" title="Previous step" aria-label="Previous step" hidden><svg viewBox="0 0 16 16"><path d="M10 3.5 5.5 8l4.5 4.5"/></svg></button>
       <button class="side-nav next" data-panel="br" data-nav="1" title="Next step" aria-label="Next step" hidden><svg viewBox="0 0 16 16"><path d="M6 3.5 10.5 8 6 12.5"/></svg></button>
+      <!-- fly-worldmodel 흐름 그림에서 뇌 부분을 눌러 연 계산 화면 닫기 (위 칸의 것과 같음) -->
+      <button class="qf-close" type="button" aria-label="Close the computation" title="Close (Esc)">✕</button>
       <!-- 구석 색 눈금 (compute_view.js scaleBarHTML). Prior · Posterior는 계산 그림 안에 그리므로 숨김 -->
       <div class="xd-scale" aria-hidden="true"></div>
       </section>
@@ -198,9 +200,9 @@
       </section>
       <section>
         <h3>Game</h3>
-        <div class="lg-row"><i class="lg-sw lg-dot" style="background:var(--food)"></i><span>food (+10 when eaten)</span></div>
+        <div class="lg-row"><svg class="lg-sw" style="overflow:visible" viewBox="-1.1 -1.2 2.2 2.3"><path d="M0-.62C.35-.98 1.02-.88 1-.15C.98.55.55 1.02.25.98C.12.97.06.92 0 .92C-.06.92-.12.97-.25.98C-.55 1.02-.98.55-1-.15C-1.02-.88-.35-.98 0-.62Z" fill="var(--food)"/><path d="M0-.6Q.02-.92 .16-1.1" stroke="#463e34" stroke-width=".16" fill="none" stroke-linecap="round"/></svg><span>food (+10 when eaten); green around it = its odor</span></div>
         <div class="lg-row"><i class="lg-sw lg-dot" style="background:var(--co2)"></i><span>CO₂ cloud (small penalty inside)</span></div>
-        <div class="lg-row"><i class="lg-sw lg-dot" style="background:var(--pred)"></i><span>predator (−10 if caught, +2 for escaping in time)</span></div>
+        <div class="lg-row"><svg class="lg-sw" style="overflow:visible" viewBox="-1.2 -1.2 2.4 2.4"><g transform="rotate(90)"><path d="M.32 .2L.72 .68 1.1 .5M.16 .3L.38 .88 .7 1M-.02 .3L-.24 .92-.56 1.06M-.18 .2L-.72 .76-1.06 .58M.32-.2L.72-.68 1.1-.5M.16-.3L.38-.88 .7-1M-.02-.3L-.24-.92-.56-1.06M-.18-.2L-.72-.76-1.06-.58" stroke="#8a3338" stroke-width=".17" fill="none" stroke-linecap="round" stroke-linejoin="round"/><ellipse cx="-.42" rx=".58" ry=".54" fill="var(--pred)"/><circle cx=".3" r=".44" fill="var(--pred)"/><g fill="#fff"><circle cx=".47" cy=".2" r=".19"/><circle cx=".47" cy="-.2" r=".19"/></g></g></svg><span>predator (red spider; −10 if caught, +2 for escaping in time)</span></div>
         <div class="lg-row"><svg class="lg-line" viewBox="0 0 34 10"><path d="M2 5H29" stroke="#2a78d6" stroke-width="1.8" fill="none" stroke-dasharray="4 3"/><path d="M26 2l4 3-4 3" stroke="#2a78d6" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg><span>imagined path: where the fly would go following its imagined actions</span></div>
       </section>
       <section class="wide">
