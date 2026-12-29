@@ -124,7 +124,7 @@ const DQN = [
     body: `<p>The table read one column, the current state's. The Q head ${W3} (18 × 256) instead weighs all of ${T_("φ")} and adds it up, one row per action.</p><p>The gray cells are the learned weights. They stay fixed while it plays.</p>`
       + click("Q head", `${W3} ${T_("φ")} + bias`) },
   { at: "q", add: ["q"], hint: "q", title: `Q values Q(${T_("o")}, ·)`,
-    body: `<p>The result is again 18 numbers, one per action, now computed straight from the senses ${T_("o")}. Darker is larger among these 18, and the outlined cell is the action chosen at this step.</p>`
+    body: `<p>The result is again 18 numbers, one per action, now computed straight from the senses ${T_("o")}. Darker is larger among these 18, and the outlined cell is the action chosen at this step.</p><p>Hover a cell to see the 256 weights that feed it: the darker the line, the larger the weight.</p>`
       + click("Q head", `${W3} ${T_("φ")} + bias`, "the band") + click("Action selection", "how one action is picked from these 18", "the cells") },
   { at: "act", see: [["act"], ["#game", "out"]], spot: ["#game", "act", "out"], dside: "left", side: "top", add: ["act", "out"], hint: "act", title: `ε-greedy → ${T_("a")} → game`,
     body: `<p>Action selection is the same as in Q-learning: usually the largest Q, sometimes a random action. ${T_("a")} goes back to the game as forward, turn and jump.</p>`

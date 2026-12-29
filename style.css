@@ -301,6 +301,10 @@ svg.qf-link .qf-port { pointer-events: auto; cursor: help; }
 .qflow svg.qf-still .qf-band, .qflow svg.qf-still .qf-hl, .qflow svg.qf-still .qf-hl > rect { transition: none; }
 .qflow .qf-cells rect:hover { stroke: var(--real); stroke-width: 1; }
 .qflow .qf-cells rect.qf-hit:hover { stroke: none; }   /* 칸 사이 틈을 받는 보이지 않는 판 (qflow.js buildWM) */
+/* DQN: Q 칸에 마우스를 올렸을 때 가중치 선과, 그 줄 말고 다른 줄을 흐리게 하는 옅은 흰색 (qflow.js weightLines) */
+.qflow .qf-wl { opacity: 0; transition: opacity .18s; }
+.qflow g.qf-wl.on { opacity: 1; }
+.qflow .qf-wl rect { fill-opacity: .66; }
 /* 눌러서 계산 보기 (qflow.js focusOn): 부분(data-part)을 누르면 가운데 그림(.qf-stage)이 왼쪽 끝을 축으로 가로로 찌그러지고,
    그 안의 글자 · 게임으로 나가는 띠는 사라지며, 그 계산과 이어진 부분만 또렷하게 남는다. 닫으면 펴진 뒤 글자 · 띠가 돌아옴 */
 .qflow [data-part] { cursor: pointer; transition: opacity .3s; }
@@ -341,8 +345,6 @@ svg.qf-link.qf-off .qf-port { pointer-events: none; }
    식을 눌러도 바뀌지 않음 (explorer.js toggleCalc) */
 .explorer .left.qlmode.qf-focus > .half.qf-panel .xd-steps { display: flex !important; margin-top: 16px; }
 .explorer .left.qlmode.qf-focus > .half.qf-panel .xd-steps::before { font-size: 15px; font-weight: 700; margin-bottom: 10px; }
-.explorer .left.qlmode.qf-focus > .half.qf-panel .xd-steps g.dim { opacity: .2; }
-.explorer .left.qlmode.qf-focus > .half.qf-panel .xd-steps g.dim:hover { opacity: .6; }
 .explorer .left.qlmode.qf-focus > .half.qf-panel .xd-slide { flex: none; margin-bottom: 0; text-align: center; }
 .explorer .left.qlmode.qf-focus > .half.qf-panel .xd-tex { font-size: 15px; padding: 10px 0 6px; margin-top: 16px; cursor: default; }
 .explorer .left.qlmode.qf-focus > .half.qf-panel .xd-tex:hover { background: none; }
@@ -411,7 +413,7 @@ header .tut-fade:hover { opacity: 1; transition-duration: .15s; }
   display: inline-flex; align-items: center; justify-content: center; gap: 2px; cursor: pointer; font: inherit; font-size: 13px; font-weight: 600; }
 .tut-pop .tut-arrow svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .tut-pop .tut-arrow:hover:not(:disabled) { background: var(--well); }
-.tut-pop .tut-arrow:disabled { opacity: .35; cursor: default; }
+.tut-pop .tut-arrow:disabled { visibility: hidden; }
 .tut-pop .tut-next { background: var(--real); border-color: var(--real); color: #fff; }
 .tut-pop .tut-next:hover:not(:disabled) { background: #3a3f4b; }
 .tut-pop .tut-next.label { flex-direction: row-reverse; padding: 0 10px 0 14px; }
@@ -454,9 +456,9 @@ header .tut-fade:hover { opacity: 1; transition-duration: .15s; }
      단계 칩 전부(지금 단계도 같은 노랑, 테두리만 진한 회색으로 고른 것 표시; 사용자: 일관되게) · ‹ › · 행렬 화면을 여는 식
      (월드모델 칸; Q 계산 칸의 식은 누를 수 없음) · Reward의 그래프 단추. ✕는 표시하지 않음 (사용자: 굳이 필요 없음).
      칩이 하나뿐인 칸(누를 것이 없음)은 제외. CSS로만 해서 칸을 다시 그려도 유지됨 */
-body.tut-on .xd-steps g[data-k].dim { opacity: .9 !important; }
 body.tut-on .xd-steps svg:has(g[data-k].dim) g[data-k] > rect { fill: var(--tut-mark); stroke: #e2cd5a; }
-body.tut-on .xd-steps svg:has(g[data-k].dim) g[data-k]:not(.dim) > rect { stroke: #9aa1ad; }
+body.tut-on .xd-steps svg:has(g[data-k].dim) g[data-k].on > rect { stroke: #6b7280; }
+body.tut-on .xd-steps svg:has(g[data-k].dim) g[data-k].on > text { fill: var(--text); }
 body.tut-on .xd-steps button:not(.on) { background: var(--tut-mark); border-color: #e2cd5a; }
 body.tut-on .explorer .half > .side-nav:not(:disabled), body.tut-on .xd-rnum { background: var(--tut-mark); border-color: #e2cd5a; color: var(--text); }
 body.tut-on .explorer .left:not(.qlmode) .xd-tex { padding-bottom: 4px; }
@@ -540,11 +542,15 @@ body.tut-on .explorer .left:not(.qlmode) .xd-tex::after, .xd-tex.tut-mark-el::af
 .xd-steps svg { display: block; height: auto; max-width: 100%; }
 .xd-steps button { padding: 1px 9px; font-size: 11.5px; border-radius: 11px; }
 .xd-steps button.on { background: var(--real); color: #fff; border-color: var(--real); }
-/* 단계 구조도: 고르지 않은 단계는 흐리게, 양옆 ‹ › 단추로 이전 · 다음 단계 */
+/* 단계 구조도: 검은 칸 = 지금 단계 (머리줄의 고른 모델 · Agent 단추와 같은 뜻), 흰 칸 = 누를 수 있는 다른 단계 (‹ › 단추와 같은 테두리 · 그림자).
+   양옆 ‹ › 단추로 이전 · 다음 단계. 더 갈 곳이 없는 쪽 단추는 숨김: 보이는 것은 모두 누를 수 있다 */
 .xd-steps { align-items: center; }
-.xd-steps g[data-k] { transition: opacity .15s; }
-.xd-steps g.dim { opacity: .4; }
-.xd-steps g.dim:hover { opacity: .75; }
+.xd-steps g[data-k] > rect { fill: #fff; stroke: #b9bfca; transition: fill .15s, stroke .15s; }
+.xd-steps g.dim { cursor: pointer; }
+.xd-steps g.dim > rect { filter: drop-shadow(0 .5px .8px rgba(27, 30, 38, .16)); }
+.xd-steps g.dim:hover > rect { fill: #eceef3; stroke: #6b7280; }
+.xd-steps g.on > rect { fill: var(--real); stroke: var(--real); }
+.xd-steps g.on > text { fill: #fff; }
 .explorer .half > .side-nav { position: absolute; top: 50%; transform: translateY(-50%); z-index: 3; width: 26px; height: 26px; padding: 0;
   border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; background: #fff; border: 1px solid #c9ced8;
   box-shadow: 0 1px 3px rgba(27, 30, 38, .08); }
@@ -552,7 +558,7 @@ body.tut-on .explorer .left:not(.qlmode) .xd-tex::after, .xd-tex.tut-mark-el::af
 .explorer .half > .side-nav.next { right: 10px; }
 .explorer .half > .side-nav:hover:not(:disabled) { border-color: #8a919e; }
 .explorer .half > .side-nav svg { width: 14px; height: 14px; fill: none; stroke: var(--text); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-.explorer .half > .side-nav:disabled { opacity: .3; cursor: default; }
+.explorer .half > .side-nav:disabled { visibility: hidden; }
 /* 단추는 층 계산 화면일 때만 (State map · Brain map 3D 화면에서는 숨김) */
 .explorer .half > .side-nav[hidden], .explorer .half:has(> .detail > .view[id$="-layer"][hidden]) > .side-nav { display: none; }
 /* 넘길 때 옆으로 밀리는 부분(수식 + 계산 그림). 옛 화면 사진(ghost)은 같은 부모 안에 겹쳐 놓는다 */
@@ -567,8 +573,6 @@ body.tut-on .explorer .left:not(.qlmode) .xd-tex::after, .xd-tex.tut-mark-el::af
 .explorer .half.eq-mode .xd-steps { margin-top: auto; }
 .explorer .half.eq-mode .xd-slide { margin-bottom: auto; text-align: center; }
 .explorer .half.eq-mode .xd-steps::before { font-size: 15px; font-weight: 700; margin-bottom: 10px; }
-.explorer .half.eq-mode .xd-steps g.dim { opacity: .2; }        /* 고른 단계만 또렷하게 (왼쪽 그림의 칸 선택과 같은 느낌) */
-.explorer .half.eq-mode .xd-steps g.dim:hover { opacity: .6; }
 .explorer .half.eq-mode .xd-tex { font-size: 15px; padding: 10px 0 6px; margin-top: 16px; text-align: center; }
 .explorer .half.eq-mode .xd-sec, .explorer .half.eq-mode .xd-row, .explorer .half.eq-mode canvas[id$="-canvas"],
 .explorer .half.eq-mode > .xd-scale { display: none !important; }

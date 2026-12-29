@@ -1961,22 +1961,22 @@ function renderStepGraph(host, steps, g, k) {
   const mk = `url(#${svg.id}-ar)`;
   const path = (d, end = true) => el("path", { d, fill: "none", stroke: LINE, "stroke-width": 1.1, ...(end ? { "marker-end": mk } : {}) }, svg);
   // 글자 뒤에 칸 바탕색(월드모델 · 뇌 띠 색)을 깔아 선 위에 바로 쓴다
-  const BG = host.id.startsWith("wml") ? (dqn ? NEU.f : PUR.f) : TEAL.f;
+  const BG = host.closest(".qf-focus") ? "#f7f8fa" : host.id.startsWith("wml") ? (dqn ? NEU.f : PUR.f) : TEAL.f;
   const tag = (cx, cy, s, anchor = "middle") => {
     const w = tw(s, FL), x0 = anchor === "middle" ? cx - w / 2 : cx;
     el("rect", { x: x0 - 2, y: cy - 6.5, width: w + 4, height: 12, fill: BG }, svg);
     text(svg, anchor === "middle" ? cx : cx, cy + 3.5, s, { a: anchor === "middle" ? "middle" : "start", size: FL, fill: SUB });
   };
 
-  // 하위 단계 고르기: "×3 substeps" 글자 + 번호 단추 (지금 번호만 또렷하게, 나머지는 노드처럼 흐리게)
+  // 하위 단계 고르기: "×3 substeps" 글자 + 번호 단추 (지금 번호 = 검은 칸, 나머지 = 누를 수 있는 흰 칸, 노드와 같음)
   const subPicker = (cx, cy, e) => {
     const lw = tw(e.label, FL), P = 14, G = 3, n = e.subs.n, w = lw + 5 + n * P + (n - 1) * G, x0 = cx - w / 2;
     el("rect", { x: x0 - 3, y: cy - 7.5, width: w + 6, height: 15, fill: BG }, svg);
     text(svg, x0, cy + 3.5, e.label, { a: "start", size: FL, fill: SUB });
     for (let i = 0; i < n; i++) {
       const px = x0 + lw + 5 + i * (P + G), on = i === e.subs.cur;
-      const gr = el("g", { "data-k": e.subs.step(i), style: "cursor:pointer", class: on ? "" : "dim" }, svg);
-      el("rect", { x: px, y: cy - 6.5, width: P, height: 13, rx: 6.5, fill: "#ffffff", stroke: on ? "#9aa1ad" : EDGE, "stroke-width": 1 }, gr);
+      const gr = el("g", { "data-k": e.subs.step(i), class: on ? "on" : "dim" }, svg);
+      el("rect", { x: px, y: cy - 6.5, width: P, height: 13, rx: 6.5, "stroke-width": 1 }, gr);
       text(gr, px + P / 2, cy + 3.5, String(i + 1), { size: FL, fill: INK, w: on ? 600 : 400 });
       el("title", {}, gr).textContent = `Substep ${i + 1} of ${n}`;
     }
@@ -2035,12 +2035,12 @@ function renderStepGraph(host, steps, g, k) {
     path(`M${n.r} ${n.cy} H${n.r + 13}`);
     text(svg, n.r + 16, n.cy + 3.5, o.label, { a: "start", size: FL, fill: SUB });
   }
-  // 노드 (단계 버튼): 고른 단계는 그대로, 나머지는 흐리게 (왼쪽 그림의 칸 선택과 같은 방식).
-  // 식만 보일 때(eq-mode)는 나머지를 더 흐리게 해서 고른 단계가 드러나게 한다 (style.css)
+  // 노드 (단계 버튼): 지금 단계 = 검은 칸 (on), 누를 수 있는 다른 단계 = 흰 칸 (dim). 색은 style.css .xd-steps
+  //   전에는 다른 단계를 흐리게 했는데, 못 누르는 ‹ › 와 똑같이 보여서 바꿈 (사용자 2026-12-29 "이것들 구분되게 해줘")
   for (const n of nodes) {
     const on = n.k === sel;
-    const gr = el("g", { "data-k": stepOf(n.k), style: "cursor:pointer", class: on || !multi ? "" : "dim" }, svg);
-    el("rect", { x: n.x, y: n.y, width: n.w, height: NH, rx: 10, fill: "#ffffff", stroke: on ? "#9aa1ad" : EDGE, "stroke-width": 1 }, gr);
+    const gr = el("g", { "data-k": stepOf(n.k), class: on || !multi ? "on" : "dim" }, svg);
+    el("rect", { x: n.x, y: n.y, width: n.w, height: NH, rx: 10, "stroke-width": 1 }, gr);
     text(gr, n.cx, n.cy + 4, n.label, { size: FN, fill: INK });
     el("title", {}, gr).textContent = `Step ${n.k + 1}: ${n.label.replace(/[_^{}]/g, "")}`;
   }

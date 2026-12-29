@@ -224,7 +224,8 @@ function setD(p, d) {
 
 // ---------- 풍선 도움말 (explorer.js와 같은 .flow-tip 모양) ----------
 let tipEl = null;
-function showTip(e, html) {
+// under: 풍선이 가리면 안 되는 것이 위에 있을 때 { y: 그 아래쪽 끝, x: 오른쪽 끝, top } → 그 아래에, 자리가 없으면 오른쪽 옆에
+function showTip(e, html, under) {
   if (!tipEl) { tipEl = document.createElement("div"); tipEl.className = "flow-tip"; document.body.appendChild(tipEl); }
   if (html != null) tipEl.innerHTML = html;
   tipEl.hidden = false;
@@ -232,16 +233,20 @@ function showTip(e, html) {
   let x = e.clientX + 14, y = e.clientY + 16;
   if (x + w > innerWidth - 4) x = e.clientX - w - 10;
   if (y + h > innerHeight - 4) y = e.clientY - h - 10;
+  if (under) {
+    y = under.y + 10;
+    if (y + h > innerHeight - 4) { x = Math.min(under.x + 12, innerWidth - w - 4); y = under.top - h - 24; }
+  }
   tipEl.style.left = `${Math.max(4, x)}px`;
   tipEl.style.top = `${Math.max(4, y)}px`;
 }
 function hideTip() { if (tipEl) tipEl.hidden = true; }
 const tipHTML = (name, dim, note) => `<div><b>${name}</b>${dim ? ` <span class="dm">(${dim})</span>` : ""}</div>${note ? `<div class="d">${note}</div>` : ""}`;
 // html: 글 또는 (마우스가 올라간 요소 → 글) 함수. 함수면 움직일 때마다 다시 만든다 (값이 바뀌는 칸)
-function tipOn(node, html) {
+function tipOn(node, html, under) {
   const get = (e) => (typeof html === "function" ? html(e.target) : html);
   // 칸 사이 틈(.qf-hit)에서는 보이던 풍선을 그대로 (칸을 지날 때 깜빡이지 않게)
-  const on = (e) => { if (e.target.classList?.contains("qf-hit")) return; const h = get(e); if (h) showTip(e, h); else hideTip(); };
+  const on = (e) => { if (e.target.classList?.contains("qf-hit")) return; const h = get(e); if (h) showTip(e, h, under?.()); else hideTip(); };
   node.addEventListener("mouseover", on);
   node.addEventListener("mousemove", on);
   node.addEventListener("mouseleave", hideTip);
@@ -270,6 +275,7 @@ const NAMES = {
 //   두 틀 구조끼리는 다른 부분만 (.qf-m: data-ms에 이 구조가 없으면 qf-away)
 function setMode(m) {
   R.mode = m === "dqn" || framed(m) ? m : "ql";
+  weightLines(null);
   const wm = framed();
   R.svg.classList.toggle("qf-dqn", R.mode === "dqn");
   R.svg.classList.toggle("qf-wm", wm);
@@ -345,6 +351,7 @@ export function showQFlow(on, o = {}) {
 function focusOn(key, step, part) {
   stopMorph();
   R.focus = { key, step, part };
+  weightLines(null);
   R.svg.classList.add("qf-focus");
   R.link.classList.add("qf-off");
   hideTip();
@@ -978,6 +985,7 @@ function build() {
     el("path", { d: band(cellX[0], cellX[35] + IN.cw, pb, vx0, vx1, L1y), fill: NEUB, "data-part": "w1", "data-tut": "feat", "data-fl": "d" }, gW);                // W^Q_1: 36 → 256
     el("path", { d: band(vx0, vx1, L1y + VEC.h, vx0, vx1, VEC.y), fill: NEUB, "data-part": "w2", "data-tut": "state", "data-fl": "d" }, gW);                         // W^Q_2: 256 → 256
     el("path", { d: band(vx0, vx1, tabBot, qx0, qx0 + qTot, qy), fill: rgb([91, 100, 114], 0.2), "data-part": "w3", "data-tut": "q", "data-fl": "d" }, gW);  // W^Q_3 φ_t: 모든 열 → Q 18칸
+    R.wl = { k: null, g: el("g", { class: "qf-wl", "pointer-events": "none" }, gW), x: (i) => vx0 + (i + 0.5) * dw, y0: tabBot, y1: qy };   // Q 칸에 마우스를 올렸을 때의 가중치 선 (weightLines)
     // 층 값 · 가중치: 흰 바탕 + 테두리 위에 256칸 (사이의 띠와 구분되게). arr = 칸을 담을 곳 (층 값). 없으면 가중치 (칸은 paintNets가 색마다 도형 하나로)
     const TUT = { l1: "feat", l2: "state", head: "table" };
     R.tutAD = {};
@@ -997,8 +1005,12 @@ function build() {
       `layer 1: every unit mixes all 36 inputs (${S("W", 1)}: 256 × 36), learned features in place of the hand-made d, l, c, p`, R.l1);
     layer(VEC.y, VEC.h, "l2", `φ<sub>t</sub> = ReLU(${S("W", 2)} ${S("x", 1)} + ${S("b", 2)})`, "256",
       `layer 2: the network's own description of the situation, in place of the one-hot state ξ<sub>t</sub> (${S("W", 2)}: 256 × 256)`, R.l2);
+    // 가중치 선이 보이는 동안 그 줄(k)만 또렷하게: 위아래 다른 줄을 덮는 옅은 흰색
+    const veil = (g) => [0, 1].map(() => el("rect", { x: vx0, y: TAB.y, width: vx1 - vx0, height: 0, fill: "#fff" }, g));
     layer(TAB.y, TAB.rows * VEC.cw, "head", `Q head ${S("W", 3)}`, "18 × 256",
-      `Q(o<sub>t</sub>, ·) = ${S("W", 3)} φ<sub>t</sub> + ${S("b", 3)}: every column is weighted by φ<sub>t</sub> and added up (the Q-table read only the one column ξ<sub>t</sub>). The cells are the learned weights`);
+      `Q(o<sub>t</sub>, ·) = ${S("W", 3)} φ<sub>t</sub> + ${S("b", 3)}: every column is weighted by φ<sub>t</sub> and added up (the Q-table read only the one column ξ<sub>t</sub>). The cells are the learned weights (darker = larger, light = negative)`);
+    R.wl.veil = el("g", { class: "qf-wl", "pointer-events": "none" }, R.w3.g.parentNode);
+    R.wl.rows = veil(R.wl.veil);
   }
   svg.appendChild(R.hl);   // 영역 테두리는 두 구조의 가운데 부분 위에
   placeHL();
@@ -1014,15 +1026,21 @@ function build() {
     actFan(el("g", { "data-part": "ea", "data-tut": "act", "data-fl": "r", "data-or": 2 }, gE), gx1, acy, ax, aY, (c) => rgb(c, 0.45));
   }
   const gQ = el("g", { class: "qf-cells", "data-part": "q", "data-tut": "q" }, gQA);
+  el("rect", { class: "qf-hit", x: qx0, y: qy, width: qTot, height: ACT.qw, fill: "transparent" }, gQ);   // 칸 사이 틈에서 풍선 · 가중치 선이 깜빡이지 않게
   for (let k = 0; k < 18; k++) R.qc.push(el("rect", { x: qx0 + k * ACT.qp, y: qy, width: ACT.qw, height: ACT.qw, rx: 1.5, fill: BLANK, stroke: EDGE, "stroke-width": 0.6, "data-k": k }, gQ));
   // 이번 스텝에 고른 행동 k_t의 칸 (검은 테두리, ξ_t 열의 테두리와 같은 뜻: 지금 고른 것)
   R.kBox = el("rect", { x: qx0 - 1, y: qy - 1, width: ACT.qw + 2, height: ACT.qw + 2, rx: 2, fill: "none", stroke: INK, "stroke-width": 1.4, opacity: 0, "pointer-events": "none" }, gQ);
   const qArg = () => (R.mode === "dqn" ? "o<sub>t</sub>" : "ξ<sub>t</sub>");
+  gQ.addEventListener("mouseleave", () => weightLines(null));
   tipOn(gQ, (t) => {
     const k = t.dataset?.k;
     if (k == null) return null;
+    weightLines(+k);
     const a = R.ag, now = !a || +k !== a.k ? "" : a.random ? " · <b>picked at random (ε) this step</b>" : " · <b>picked: the largest Q</b>";
-    return tipHTML(`Q(${qArg()}, ${k})${a ? ` = ${f2(a.q[k])}` : ""}`, "", `${opts.actName(+k)}${now}<br>= ${R.mode === "dqn" ? `row ${k} of W<sup>Q</sup><sub>3</sub> φ<sub>t</sub> + b<sup>Q</sup><sub>3</sub>` : `Q[ξ<sub>t</sub>, ${k}], the column above`}`);
+    return tipHTML(`Q(${qArg()}, ${k})${a ? ` = ${f2(a.q[k])}` : ""}`, "", `${opts.actName(+k)}${now}<br>= ${R.mode === "dqn" ? `row ${k} of W<sup>Q</sup><sub>3</sub> φ<sub>t</sub> + b<sup>Q</sup><sub>3</sub>${R.wl.k == null ? "" : " (darker line = larger)"}` : `Q[ξ<sub>t</sub>, ${k}], the column above`}`);
+  }, () => {   // 위의 띠 · 가중치 선을 가리지 않게 칸 아래에
+    const c = R.qc[0].getBoundingClientRect();
+    return { y: c.bottom, top: c.top, x: R.w3.g.getBoundingClientRect().right };
   });
   const te = text(gQA, epsX + ACT.eps / 2, ACT.y + ACT.h / 2 + 4, "ε-greedy", { size: 11, fill: SUB, a: "middle" });
   te.dataset.part = "qe";
@@ -1557,6 +1575,29 @@ function paintNets() {
     }
     d.forEach((p, b) => { if (p) el("path", { d: p, fill: shade(PAL.real, 0.5 + 0.46 * ((2 * (b + 0.5)) / N - 1), LIGHT), "pointer-events": "none" }, g); });
   }
+}
+// DQN: Q 칸 k에 마우스를 올리면 W^Q_3의 256개 열에서 그 칸으로 선이 모인다 (사용자 2026-12-29 "각 table선별로 연결된 가중치만큼 진한 회색 선으로", CNN Explainer처럼).
+//   선 i의 진하기 = 가중치 W^Q_3[k, i] (줄 k의 칸과 같은 뜻: 양수 진함 · 음수 흼 · 0에 가까우면 안 보임). 띠와 같은 S자로 표 아랫변 → 칸 윗변, 칸 너비에 고르게 닿음.
+//   k = null: 스르르 사라짐 (선은 다음에 다시 그릴 때까지 남겨 둠)
+const WL = { max: 0.32, pow: 1.5, n: 12 };   // max: 가장 진해지는 |가중치| (가중치의 99% < 0.25) · pow: 약한 가중치를 더 옅게 · n: 진하기 단계 수
+function weightLines(k) {
+  const L = R.wl, W = R.mode === "dqn" && opts.agents?.dqn?.net.W.W3;
+  if (!W) k = null;
+  if (k === L.k) return;
+  L.k = k;
+  for (const g of [L.g, L.veil]) g.classList.toggle("on", k != null);
+  if (k == null) return;
+  L.p ??= Array.from({ length: 2 * WL.n }, (_, j) => el("path", { fill: "none", stroke: j % 2 ? INK : "#fff", "stroke-opacity": (((j >> 1) + 0.5) / WL.n) ** WL.pow, "stroke-width": 1.1 }, L.g));   // 약한 선 → 강한 선 순서로 위에
+  const d = L.p.map(() => ""), m = f1((L.y0 + L.y1) / 2), xq = R.qx0 + k * ACT.qp;
+  for (let i = 0; i < W.cols; i++) {
+    const v = W.data[k * W.cols + i], b = Math.min(WL.n - 1, Math.floor((Math.abs(v) / WL.max) * WL.n)), a = L.x(i).toFixed(2), e = (xq + ((i + 0.5) / W.cols) * ACT.qw).toFixed(2);
+    d[2 * b + (v > 0 ? 1 : 0)] += `M${a},${L.y0}C${a},${m} ${e},${m} ${e},${L.y1}`;
+  }
+  L.p.forEach((p, j) => p.setAttribute("d", d[j]));
+  const y = TAB.y + k * VEC.cw;
+  L.rows[0].setAttribute("height", f1(y - TAB.y));
+  L.rows[1].setAttribute("y", f1(y + VEC.cw - 0.3));
+  L.rows[1].setAttribute("height", f1((TAB.rows - 1 - k) * VEC.cw));
 }
 // 매 스텝: Q 18칸 · 고른 행동 · a_t, DQN은 두 층의 값도
 //   Q 칸의 색: 그 스텝의 18개 가운데 가장 작은 값(밝음) ~ 가장 큰 값(진함). 한 상태 안에서는 Q가 서로 비슷해서

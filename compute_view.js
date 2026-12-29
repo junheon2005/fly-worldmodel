@@ -5,6 +5,7 @@
 // spec.items 종류
 //   { t: "vec",  v, label, kind, space }       kind: signed | unit | obs | act | onehot
 //   { t: "grid", v, label, kind, space }       256개 값을 16×16 (범주 16그룹 × 16칸)으로
+//   (colSpace = 열의 첨자. 강조는 가로줄(행)만: 사용자 2026-12-29 "세로선 나타나는거는 굳이 안해도 될거같아")
 //   { t: "mat",  m, label, rowSpace, colSpace } m: { data, rows, cols, hue? } 또는 { img, rows, cols, hit }
 //   { t: "op",   s }                           연산 기호 (·, +, =, ⊙, −)
 //   { t: "fn",   s }                           활성화 등: 위에 글자를 쓴 화살표
@@ -523,7 +524,6 @@ function drawSym(ctx, p, hv) {
   ctx.strokeStyle = FRAME; ctx.lineWidth = FRAME_W; ctx.strokeRect(x - 0.5, y - 0.5, w + 1, h + 1);
   if (!hv) return;
   if (it.rowSpace && hv.space === it.rowSpace) { const r = symRow(rows, hv.idx); if (r >= 0) outline(ctx, x - 1.5, y + r * ch - 1, w + 3, ch + 2); }
-  if (it.colSpace && hv.space === it.colSpace) { const c = symRow(cols, hv.idx); if (c >= 0) outline(ctx, cx[c] - 1, y - 1.5, cws[c] + 2, h + 3); }
 }
 // 마우스로 고른 첨자가 보이는 칸이면 그 칸, 가운데(생략된) 첨자면 줄임표 칸
 function symRow(idx, k) {
@@ -576,7 +576,6 @@ function drawMat(ctx, p, hv) {
   ctx.strokeStyle = FRAME; ctx.lineWidth = FRAME_W; ctx.strokeRect(x - 0.5, y - 0.5, w + 1, h + 1);
   if (!hv) return;
   if (it.rowSpace && hv.space === it.rowSpace && hv.idx < m.rows) outline(ctx, x - 1.5, y + (hv.idx * h) / m.rows - 1, w + 3, Math.max(2, h / m.rows) + 2);
-  if (it.colSpace && hv.space === it.colSpace && hv.idx < m.cols) outline(ctx, x + (hv.idx * w) / m.cols - 1, y - 1.5, Math.max(2, w / m.cols) + 2, h + 3);
 }
 function outline(ctx, x, y, w, h) {
   ctx.strokeStyle = HI; ctx.lineWidth = 2.4; ctx.strokeRect(x, y, w, h);
@@ -600,12 +599,7 @@ export function hitCompute(cv, px, py) {
       // 칸 상자: 보이는 칸의 첨자 (줄임표 칸은 강조하지 않음)
       const rows = symIdx(it.t === "vec" ? it.v.length : it.m.rows, it.pick), r = Math.min(rows.length - 1, Math.floor(((py - y) / h) * rows.length));
       if (it.t === "vec") return rows[r] < 0 ? null : { space: it.space, idx: rows[r], text: it.pick == null ? "" : `${plain(it.label)} · ${it.names(rows[r])} · ${fmt(it.v[rows[r]])}` };
-      const cws = symColW(it.m.cols, symCellW(measureCtx, p.compact), p.compact), cols = symIdx(it.m.cols);
-      let c = 0, acc = x;
-      while (c < cws.length - 1 && px >= acc + cws[c]) acc += cws[c++];
-      if (rows[r] >= 0) return { space: it.rowSpace, idx: rows[r], text: "" };
-      if (cols[c] >= 0) return { space: it.colSpace, idx: cols[c], text: "" };
-      return null;
+      return rows[r] < 0 ? null : { space: it.rowSpace, idx: rows[r], text: "" };
     }
     if (it.t === "vec") {
       const n = it.v.length;
@@ -621,9 +615,7 @@ export function hitCompute(cv, px, py) {
     if (it.t === "mat") {
       const m = it.m, r = Math.min(m.rows - 1, Math.floor(((py - y) / h) * m.rows)), c = Math.min(m.cols - 1, Math.floor(((px - x) / w) * m.cols));
       if (m.hit) return { ...m.hit(r, c), space: it.rowSpace, idx: r };
-      // 행과 열 중 가장자리에 가까운 쪽을 강조 (행: 출력 j, 열: 입력 i)
-      const nearCol = Math.min(py - y, y + h - py) < Math.min(px - x, x + w - px);
-      return { space: nearCol ? it.colSpace : it.rowSpace, idx: nearCol ? c : r,
+      return { space: it.rowSpace, idx: r,
                text: `${plain(it.label)}[row ${r + 1}, col ${c + 1}] = ${fmt(m.data[r * m.cols + c])} · row = output, column = input` };
     }
   }
