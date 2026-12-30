@@ -701,32 +701,6 @@ function merge(M, gone, kept) {
   M.push(line.animate([{ opacity: 1, clipPath: "inset(0 0 0 0)" }, { opacity: 1, clipPath: "inset(0 50% 0 50%)" }], { delay: JO.join, duration: JO.heal, easing: "ease-in-out" }));
   for (const e of qLink(R.mode)) M.push(...draw(e, JO.join, JO.heal + 60));
 }
-// (5) without h ↔ fly-worldmodel: 같은 자리의 z_{t−1}이 h_t로 바뀜 (사용자 2026-12-30 "z_t-1이 h로 바뀌는 연출"). turn
-//   벡터가 이름과 함께 통째로 위로 빠져나옴 → 위에서 h_t로 바뀜 → 제자리로 내려옴 (사용자: 칸마다 접히는 물결 말고 "벡터 전체가 위로 움직였다 바뀌어서 다시 돌아오는 느낌으로")
-//   → 자리에 들어온 뒤 아래 z_t · ẑ_t, 그다음 ô_t에 값이 채워짐. 반대 방향도 같은 움직임 (아래 값은 먼저 비워짐)
-//   ms: t0 시작 (누른 곳에서 눈이 옮겨 올 틈) · up 올라감 · swap 위에서 바뀜 · down 내려옴 · fill 아래 값이 채워짐 · lag ô_t는 그만큼 늦게
-const TU = { t0: 100, up: 250, swap: 220, down: 280, fill: 240, lag: 90 };   // 사용자 2026-12-30 "좀더 빠르게" (전에는 250 · 420 · 420 · 460 · 380 · 200)
-const isTurn = (a, b) => (a === "noh" && b === "wm") || (a === "wm" && b === "noh");
-function turn(M, from, o, e) {
-  const F = R.wf, dur = TU.up + TU.swap + TU.down, p = TU.up / dur, q = (TU.up + TU.swap) / dur, T = { delay: TU.t0, duration: dur };
-  const lift = RW.a - WMF.y - 6, home = "translate(0px, 0px)", high = `translate(0px, ${-lift}px)`;   // 월드모델 틀 윗변 바로 아래까지: 제 자리를 다 비우고, 틀 밖으로는 나가지 않게
-  // 옛것의 사본을 새것 위에 겹쳐 함께 움직이고, 위에서 사본이 옅어지며 새것이 드러남 (옛 무리는 바로 사라지므로 사본으로)
-  const c = o.cloneNode(true), word = e.hasAttribute("font-style"), mid = (p + q) / 2;
-  for (const k of Object.keys(c.dataset)) delete c.dataset[k];
-  c.style.pointerEvents = "none";
-  e.parentNode.appendChild(c);
-  (M.tmp ??= []).push(c);
-  const path = (w) => [{ transform: home, opacity: w[0], easing: EASE }, { transform: high, opacity: w[0], offset: p, easing: "ease-in-out" },
-    { transform: high, opacity: w[1], offset: mid, easing: "ease-in-out" }, { transform: high, opacity: w[2], offset: q, easing: EASE }, { transform: home, opacity: w[2] }];
-  M.push(c.animate(path(word ? [1, 0, 0] : [1, 0.5, 0]), { ...T, fill: "both" }), e.animate(path(word ? [0, 0, 1] : [1, 1, 1]), { ...T, fill: "backwards" }));   // 이름은 겹쳐 보이지 않게 차례로
-  if (word) return;
-  // 아래 값: 새 벡터가 자리에 들어온 뒤에 채워짐 (반대로는 먼저 비워짐)
-  const t1 = R.mode === "wm" ? TU.t0 + dur - 60 : 0;
-  [F.z, F.p, F.o].forEach((cells, j) => cells.forEach((r, i) => {
-    const f = from.fills[j][i];
-    if (f && f !== r._f) M.push(r.animate([{ fill: f }, {}], { delay: t1 && t1 + (j === 2 ? TU.lag : 0), duration: TU.fill, easing: "ease", fill: "backwards" }));
-  }));
-}
 // 이름은 달라도 같은 것: a_t로 갈라지는 세 띠 · a_t 칸 · 가치 v̂_t (월드모델의 머리 ↔ DreamerV3의 Critic)
 const ALIAS = { "b:ea": "b:fan", "b:da": "b:fan", "v:ea": "v:a_t", "v:act": "v:a_t", "c:ret": "c:value", "c:kv": "c:value" };
 const keyOf = (e) => { const p = e.dataset.part, k = `${e.dataset.fl ? "b" : e.hasAttribute("font-style") ? "c" : "v"}:${p}`; return p ? ALIAS[k] ?? k : null; };
@@ -742,15 +716,13 @@ function snap() {
   stopMorph();
   R.svg.classList.add("qf-morph");
   R.svg.classList.toggle("qf-fresh", !framed());   // 두 틀 그림이 새로 나타날 때: 그 안의 다른 구조 부분은 바로 숨김
-  return { mode: R.mode, inY: R.inY, spread: dOf(R.spread), fibers: R.fibers.map(dOf), ribs: R.ribs.map(dOf), ttl: R.ttl.map((t) => t.textContent),
-    fills: [R.wf.z, R.wf.p, R.wf.o].map((a) => a.map((e) => e._f)) };
+  return { mode: R.mode, inY: R.inY, spread: dOf(R.spread), fibers: R.fibers.map(dOf), ribs: R.ribs.map(dOf), ttl: R.ttl.map((t) => t.textContent) };
 }
 function stopMorph() {
   const M = R?.morph;
   if (!M) return;
   R.morph = null;
   for (const a of M) a.cancel();
-  for (const e of M.tmp || []) e.remove();
   R.svg.classList.remove("qf-morph", "qf-fresh");
 }
 function morph(from) {
@@ -784,7 +756,7 @@ function morph(from) {
   };
   const kept = new Set();   // 새 그림의 같은 것으로 옮겨 가는 옛것
   for (const e of now) if (!was.has(e)) { const o = byKey.get(keyOf(e)); if (o && glide(o, e)) kept.add(o); else rest.push([e, e.getBBox()]); }
-  // 새것: 물결. 틀보다 위 (카드 · input 줄)는 바로, 그 아래는 그 물결대로. h_t ↔ z_{t−1} (같은 자리, SLOT)은 기다리지 않고 겹쳐 바뀜 (without h ↔ fly-worldmodel은 turn)
+  // 새것: 물결. 틀보다 위 (카드 · input 줄)는 바로, 그 아래는 그 물결대로. h_t ↔ z_{t−1} (같은 자리, SLOT)은 기다리지 않고 겹쳐 바뀜
   const SLOT = ["gru", "zp"], swap = (e) => SLOT.includes(e.dataset.part) && gone.some((o) => SLOT.includes(o.dataset.part) && o.dataset.part !== e.dataset.part && Math.abs(o.getBBox().y - e.getBBox().y) < 2);
   const low = rest.filter(([e, b]) => e.dataset.part && e.dataset.fl !== "lane" && b.y >= WMF.y).map(([, b]) => b.y), y0 = Math.min(...low);
   if (sp) split(M, from);
@@ -792,10 +764,6 @@ function morph(from) {
   const start = framed(from.mode) && framed() ? MO.late : MO.start, T = (y) => sp ? (y >= BRF.y ? SP.lo + Math.max(0, y - BR.sy) / MO.v : SP.up + Math.max(0, y - IN.cyW - IN.ch) / MO.v) : (y < WMF.y ? 80 + Math.max(0, y - CARD.y - CARD.h) / MO.v : start + Math.max(0, y - y0) / MO.v);
   for (const [e, b] of rest) {
     const fl = e.dataset.fl;
-    if (!fl && isTurn(from.mode, R.mode) && SLOT.includes(e.dataset.part)) {
-      const word = e.hasAttribute("font-style"), o = gone.find((g) => SLOT.includes(g.dataset.part) && g.hasAttribute("font-style") === word);
-      if (o) { hide(o); turn(M, from, o, e); continue; }
-    }
     if (jo) {   // 합쳐질 때: 가운데 그림은 무리째 (merge), 제목 · 왼쪽 이름 · action 줄 · (DreamerV3에서 오면) input 줄만 여기서
       const p = e.dataset.part;
       if (!p) fade(e, 220);   // 옛 제목이 사라진 뒤

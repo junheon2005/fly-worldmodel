@@ -43,21 +43,22 @@ const T_ = (s) => `${s}<sub>t</sub>`, TM = (s) => `${s}<sub>t−1</sub>`;
 //   "Click →" 줄이 말하는 부분. Q 그림 키 card vec feat state table q act (qflow.js tutHint: 왼쪽 줄 이름 + 그림의 그 부분 테두리),
 //   월드모델은 칸 이름 · "tex" (explorer.js tutHintWM).
 //   표시한 부분은 튜토리얼 중에도 눌러 볼 수 있다 (Q 그림은 표시한 묶음만, 모두 보이는 단계는 전부)
+// 보상의 크기(+10 · −10 …)는 쓰지 않음 (사용자 2026-12-30 "reward값 몇 빠지는지 이 내용도 빼줘")
 const GAME_INTRO = [
   { at: "#game", side: "left", arena: OFF, title: "The environment",
     body: "<p>A round arena, seen from above. Time moves in steps t = 0, 1, 2, …: at every step the agent senses, acts, and the world moves on.</p>" },
   { at: "#game", side: "left", arena: { ...OFF, fly: true, mark: "fly" }, title: "The agent: a fruit fly",
     body: "<p>The fly is the learner. At every step it chooses how fast to walk forward, whether to turn left or right, and whether to jump.</p>" },
-  { at: "#game", side: "left", arena: { ...OFF, fly: true, food: true, mark: "food" }, title: "Food: reward +10",
-    body: "<p>Reaching the green apple earns a reward of +10, and a new one appears somewhere else. The agent's goal is to collect as much reward as it can.</p>" },
+  { at: "#game", side: "left", arena: { ...OFF, fly: true, food: true, mark: "food" }, title: "Food",
+    body: "<p>Reaching the green apple earns a reward, and a new one appears somewhere else. The agent's goal is to collect as much reward as it can.</p>" },
   { at: "#game", side: "left", arena: { ...OFF, fly: true, food: true, odor: true, mark: "odor" }, title: "Food odor",
     body: "<p>The fly cannot see the food; it smells it. The odor, drawn in green, is strongest at the food and fades with distance. With one antenna on each side, the fly can tell whether the smell is stronger on the left or on the right.</p>" },
-  { at: "#game", side: "left", arena: { ...GAME, predator: false, mark: "co2" }, title: "CO₂ cloud: small penalty",
-    body: "<p>The yellow cloud is CO₂, something to avoid: every step inside it costs a small penalty. The fly smells CO₂ the same way, left and right.</p>" },
-  // 포식자와 그 난이도 칸 (사용자 2026-12-27 "튜토리얼에 predator설명이랑 full predator설정하는 칸 설명 같이 넣어주고"). 숫자는 sim/arena.js
-  { at: "#game", side: "left", arena: { ...GAME, mark: "predator" }, title: "Predator: penalty −10",
+  { at: "#game", side: "left", arena: { ...GAME, predator: false, mark: "co2" }, title: "CO₂ cloud",
+    body: "<p>The yellow cloud is CO₂, something to avoid. The fly smells CO₂ the same way, left and right.</p>" },
+  // 포식자와 그 난이도 칸 (사용자 2026-12-27 "튜토리얼에 predator설명이랑 full predator설정하는 칸 설명 같이 넣어주고").
+  { at: "#game", side: "left", arena: { ...GAME, mark: "predator" }, title: "Predator",
     body: "<p>The red spider is the predator. It appears some distance away and comes straight at the fly, which sees it as something growing in its eyes.</p>"
-      + "<p>Being caught costs −10 and ends the round. Jumping away when it is close earns +2.</p>"
+      + "<p>Being caught ends the round. The fly can jump away when it is close.</p>"
       + "<p>The game is paused here; this spider is an example that shows how it comes closer.</p>" },
   { at: "#level", side: "bottom", arena: GAME, pick: "level", title: "Choosing the predator",
     body: `<p>This ${Y("menu")} sets the predator:</p><ul><li><b>No predator</b>: only food, odor and CO₂.</li>`
@@ -65,7 +66,10 @@ const GAME_INTRO = [
       + "<p>Changing it starts a new round.</p>" },
 ];
 const SAME_GAME = { at: "#game", side: "left", arena: GAME, title: "The same game",
-  body: "<p>Every model plays the same game: the fly, the food (reward +10), its odor, and the CO₂ cloud (a small penalty). With a predator chosen in the menu at the top, being caught costs −10. Only the model on the left changes.</p>" };
+  body: "<p>Every model plays the same game: the fly, the food, its odor, the CO₂ cloud, and a predator if one is chosen in the menu at the top. Only the model on the left changes.</p>" };
+
+// 마지막 단계: 다음 모델로 넘어가기 · 끝내기만 (사용자 2026-12-30: 정리하는 글 "That's …"은 뺌)
+const END = (at, next) => ({ at, side: "over", all: true, next, title: next ? `Next model: ${NAME[next]}` : "End of the tour", body: "" });
 
 // ----- Q-learning (1989) -----
 const QL = [
@@ -101,8 +105,7 @@ const QL = [
   { at: "#arch", side: "bottom", all: true, title: "Other models",
     body: "<p>The arrows at the top switch the model, from simpler to more complete. Q-learning (1989) keeps a table, DQN (2013) replaces it with a neural network, and the world models after it, up to DreamerV3 (2023), also learn to predict what happens next.</p>"
       + "<p>The game stays the same; only the model changes. Each model has its own tour.</p>" },
-  { at: "table", side: "over", all: true, next: "dqn", title: "That's the whole loop",
-    body: "<p>Hover any part for a short note, or click it for its computation. The Tutorial button at the top plays this tour again.</p><p>Next, DQN keeps this loop but swaps the hand-made rules and the table for a neural network.</p>" },
+  END("table", "dqn"),
 ];
 
 // ----- DQN (2013): 같은 자리의 세 단계만 바뀜 -----
@@ -132,8 +135,7 @@ const DQN = [
   { at: ".explorer .half.wm", side: "right", all: true, demo: ["qenc", 0, "l1"], hint: "feat", title: "Clicking a part",
     body: "<p>Clicking a part opens its computation next to the picture. Here it is layer 1: weight matrix × input + bias, then ReLU.</p>"
       + `<p>Inside it, the ${Y("chips")} at the top and the ${Y("‹ ›")} arrows step through the computation; ✕ or Esc closes it.</p>` },
-  { at: "table", side: "over", all: true, next: "noz", title: "That's DQN",
-    body: "<p>Same loop as Q-learning, with learned features instead of rules.</p><p>Learning features takes practice: after the same 111,000 game steps, this DQN eats about 0.3 apples per round, and the Q-table 2.5 (300 test rounds with Full predator).</p><p>Next come world models: they also learn to predict what happens next. The first one keeps a memory h<sub>t</sub> but has no uncertain state z<sub>t</sub>.</p>" },
+  END("table", "noz"),
 ];
 
 // ----- 월드모델 구조 (without h · without z · fly-worldmodel · DreamerV3) -----
@@ -270,8 +272,7 @@ const FW = [
   { at: ".explorer .half.wm", side: "right", all: true, demo: ["gru", 0, "gru"], hint: "gru", title: "Clicking a part",
     body: `<p>Clicking any part squeezes the picture to the left and opens its computation next to it. Here it is the memory ${T_("h")}; brain parts open the brain's computation in the same place.</p>`
       + `<p>Inside it, the ${Y("chips")} at the top and the ${Y("‹ ›")} arrows step through the computation; ✕ or Esc closes it.</p>` },
-  { at: "wmf", side: "over", all: true, next: "dv3", title: "That's the whole loop",
-    body: "<p>Hover any cell for its value, or click any part for its computation. The Tutorial button at the top plays this tour again.</p><p>Next, DreamerV3, the published model this one follows.</p>" },
+  END("wmf", "dv3"),
 ];
 
 // ----- without h · without z · DreamerV3: fly-worldmodel과 같은 흐름 그림 (사용자 2026-12-26 "다른 모델들도 지금 느낌으로") -----
@@ -305,8 +306,7 @@ const NOH = [
       + click("Prior", `where ${TM("a")} enters`) },
   { at: ".explorer .half.wm", side: "right", all: true, demo: ["zpost", 0, "post"], hint: "post", title: "Clicking a part",
     body: "<p>Clicking any part squeezes the picture to the left and opens its computation next to it. Here it is the Posterior; brain parts open the brain's computation in the same place.</p>" + PANEL_NOTE },
-  { at: "wmf", side: "over", all: true, next: "full", title: "What is missing: memory",
-    body: `<p>Everything this model remembers has to fit through ${T_("z")}, one step at a time. On new games, it predicts what comes next worse than the other two world models.</p><p>Next, fly-worldmodel has both ${T_("h")} and ${T_("z")}.</p>` },
+  END("wmf", "full"),
 ];
 const NOZ = [
   { at: null, arena: OFF, noGame: true, title: "Without z, piece by piece",
@@ -326,8 +326,7 @@ const NOZ = [
       + click(`${T_("h")} (GRU)`, `where ${TM("a")} enters`) },
   { at: ".explorer .half.wm", side: "right", all: true, demo: ["gru", 0, "gru"], hint: "gru", title: "Clicking a part",
     body: `<p>Clicking any part squeezes the picture to the left and opens its computation next to it. Here it is the memory ${T_("h")}; brain parts open the brain's computation in the same place.</p>` + PANEL_NOTE },
-  { at: "wmf", side: "over", all: true, next: "noh", title: "What is missing: uncertainty",
-    body: `<p>With no ${T_("z")}, the model has a single guess at every step and no way to say that it is unsure. When a predator might or might not appear, it pictures something in between.</p><p>Next, without h does the opposite: it keeps ${T_("z")} and drops the memory ${T_("h")}.</p>` },
+  END("wmf", "noh"),
 ];
 const HZ = `[${T_("h")}; ${T_("z")}]`;
 const DV3 = [
@@ -361,8 +360,7 @@ const DV3 = [
     body: `<p>The same action climbs back up to the GRU: at the next step it enters the memory ${T_("h")} as ${TM("a")}, just as the fly brain's action does in fly-worldmodel.</p>` + click(`${T_("h")} (block GRU)`, `where ${TM("a")} enters`) },
   { at: ".explorer .half.br", side: "right", all: true, demo: ["pi", 0, "p1"], hint: "pi", title: "Clicking a part",
     body: "<p>Clicking any part squeezes the picture to the left and opens its computation next to it. Here it is the Actor's first layer.</p>" + PANEL_NOTE },
-  { at: "wmf", side: "over", all: true, title: "That's the whole loop",
-    body: "<p>Hover any part for a short note, or click it for its computation. That was the last model; the arrows at the top go back to any of them.</p>" },
+  END("wmf"),
 ];
 const TOURS = { ql: QL, dqn: DQN, noh: NOH, noz: NOZ, full: FW, dv3: DV3 };
 
@@ -548,6 +546,7 @@ function render() {
   pop.querySelector(".tut-k").textContent = `${NAME[arch]} · ${idx + 1} / ${n}`;
   pop.querySelector("h4").innerHTML = s.title;
   pop.querySelector(".tut-b").innerHTML = s.body;
+  pop.querySelector(".tut-b").hidden = !s.body;
   pop.querySelector(".tut-back").disabled = idx === 0;
   // 마지막 단계: 다음 구조가 있으면 "Finish"(글자 단추) + "다음 구조 투어"(큰 단추), 없으면 "Finish"만
   const skip = pop.querySelector(".tut-skip");
