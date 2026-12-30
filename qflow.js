@@ -259,8 +259,8 @@ const ARIA = {
   ql: "Q-learning: the game's senses are read out, flattened into 36 values, turned into one of 72 discrete states, which picks a column of the Q-table; the chosen action's forward, turn and jump go back into the game",
   dqn: "DQN: the same flow as Q-learning, but the hand-made features, the 72 discrete states and the Q-table are replaced by a neural network (36 → 256 → 256 → 18 Q values); the Q head uses all of φ_t instead of one column of the table",
   wm: "fly-worldmodel: two separate models. The world model encodes the senses into e_t, keeps a memory h_t, picks a discrete state z_t and predicts reward, value and the senses back (ô_t). The fruit fly's connectome brain turns senses into the action a_t. The brain's action feeds the world model's memory, and while imagining, the world model's ô_t replaces the brain's senses",
-  noh: "World model without h: the same two models as fly-worldmodel, but the world model has no memory h_t. Only the last state and action, z_{t−1} and a_{t−1}, reach the posterior and the prior. Structure only, not trained; the fly brain below runs live",
-  noz: "World model without z: the encoder output e_t and the last action a_{t−1} go straight into the GRU memory h_t, and the heads read h_t alone. There is no posterior and no prior. Structure only, not trained; the fly brain below runs live",
+  noh: "World model without h: the same two models as fly-worldmodel, but the world model has no memory h_t. Only the last state and action, z_{t−1} and a_{t−1}, reach the posterior and the prior. The fly brain below chooses the actions",
+  noz: "World model without z: the encoder output e_t and the last action a_{t−1} go straight into the GRU memory h_t, and the heads read h_t alone. There is no posterior and no prior. The fly brain below chooses the actions",
   dv3: "DreamerV3: the game screen x_t (64 by 64 pixels) goes through a CNN encoder into e_t; a large GRU keeps h_t; a posterior and a prior give z_t; heads predict the reward, whether the episode continues, and the screen. A learned Critic and Actor read h_t and z_t in place of a fly brain, and the Actor's action a_t goes to the game and back into the GRU. Structure only, not trained",
 };
 // 두 틀 구조의 제목 · 그 아래 한 줄 · 아래 틀 이름 (build의 R.ttl …)
@@ -337,6 +337,7 @@ export function showQFlow(on, o = {}) {
   host.hidden = !on;
   if (on && !R) build();
   if (!R) return;
+  if (o.now?.obs) R.wx = o.now;
   const from = on && R.visible && !o.instant && !still() && opts.mode !== R.mode ? snap() : (stopMorph(), null);
   R.visible = on;
   if (on) setMode(opts.mode);
@@ -700,6 +701,32 @@ function merge(M, gone, kept) {
   M.push(line.animate([{ opacity: 1, clipPath: "inset(0 0 0 0)" }, { opacity: 1, clipPath: "inset(0 50% 0 50%)" }], { delay: JO.join, duration: JO.heal, easing: "ease-in-out" }));
   for (const e of qLink(R.mode)) M.push(...draw(e, JO.join, JO.heal + 60));
 }
+// (5) without h ↔ fly-worldmodel: 같은 자리의 z_{t−1}이 h_t로 바뀜 (사용자 2026-12-30 "z_t-1이 h로 바뀌는 연출"). turn
+//   벡터가 이름과 함께 통째로 위로 빠져나옴 → 위에서 h_t로 바뀜 → 제자리로 내려옴 (사용자: 칸마다 접히는 물결 말고 "벡터 전체가 위로 움직였다 바뀌어서 다시 돌아오는 느낌으로")
+//   → 자리에 들어온 뒤 아래 z_t · ẑ_t, 그다음 ô_t에 값이 채워짐. 반대 방향도 같은 움직임 (아래 값은 먼저 비워짐)
+//   ms: t0 시작 (누른 곳에서 눈이 옮겨 올 틈) · up 올라감 · swap 위에서 바뀜 · down 내려옴 · fill 아래 값이 채워짐 · lag ô_t는 그만큼 늦게
+const TU = { t0: 100, up: 250, swap: 220, down: 280, fill: 240, lag: 90 };   // 사용자 2026-12-30 "좀더 빠르게" (전에는 250 · 420 · 420 · 460 · 380 · 200)
+const isTurn = (a, b) => (a === "noh" && b === "wm") || (a === "wm" && b === "noh");
+function turn(M, from, o, e) {
+  const F = R.wf, dur = TU.up + TU.swap + TU.down, p = TU.up / dur, q = (TU.up + TU.swap) / dur, T = { delay: TU.t0, duration: dur };
+  const lift = RW.a - WMF.y - 6, home = "translate(0px, 0px)", high = `translate(0px, ${-lift}px)`;   // 월드모델 틀 윗변 바로 아래까지: 제 자리를 다 비우고, 틀 밖으로는 나가지 않게
+  // 옛것의 사본을 새것 위에 겹쳐 함께 움직이고, 위에서 사본이 옅어지며 새것이 드러남 (옛 무리는 바로 사라지므로 사본으로)
+  const c = o.cloneNode(true), word = e.hasAttribute("font-style"), mid = (p + q) / 2;
+  for (const k of Object.keys(c.dataset)) delete c.dataset[k];
+  c.style.pointerEvents = "none";
+  e.parentNode.appendChild(c);
+  (M.tmp ??= []).push(c);
+  const path = (w) => [{ transform: home, opacity: w[0], easing: EASE }, { transform: high, opacity: w[0], offset: p, easing: "ease-in-out" },
+    { transform: high, opacity: w[1], offset: mid, easing: "ease-in-out" }, { transform: high, opacity: w[2], offset: q, easing: EASE }, { transform: home, opacity: w[2] }];
+  M.push(c.animate(path(word ? [1, 0, 0] : [1, 0.5, 0]), { ...T, fill: "both" }), e.animate(path(word ? [0, 0, 1] : [1, 1, 1]), { ...T, fill: "backwards" }));   // 이름은 겹쳐 보이지 않게 차례로
+  if (word) return;
+  // 아래 값: 새 벡터가 자리에 들어온 뒤에 채워짐 (반대로는 먼저 비워짐)
+  const t1 = R.mode === "wm" ? TU.t0 + dur - 60 : 0;
+  [F.z, F.p, F.o].forEach((cells, j) => cells.forEach((r, i) => {
+    const f = from.fills[j][i];
+    if (f && f !== r._f) M.push(r.animate([{ fill: f }, {}], { delay: t1 && t1 + (j === 2 ? TU.lag : 0), duration: TU.fill, easing: "ease", fill: "backwards" }));
+  }));
+}
 // 이름은 달라도 같은 것: a_t로 갈라지는 세 띠 · a_t 칸 · 가치 v̂_t (월드모델의 머리 ↔ DreamerV3의 Critic)
 const ALIAS = { "b:ea": "b:fan", "b:da": "b:fan", "v:ea": "v:a_t", "v:act": "v:a_t", "c:ret": "c:value", "c:kv": "c:value" };
 const keyOf = (e) => { const p = e.dataset.part, k = `${e.dataset.fl ? "b" : e.hasAttribute("font-style") ? "c" : "v"}:${p}`; return p ? ALIAS[k] ?? k : null; };
@@ -715,13 +742,15 @@ function snap() {
   stopMorph();
   R.svg.classList.add("qf-morph");
   R.svg.classList.toggle("qf-fresh", !framed());   // 두 틀 그림이 새로 나타날 때: 그 안의 다른 구조 부분은 바로 숨김
-  return { mode: R.mode, inY: R.inY, spread: dOf(R.spread), fibers: R.fibers.map(dOf), ribs: R.ribs.map(dOf), ttl: R.ttl.map((t) => t.textContent) };
+  return { mode: R.mode, inY: R.inY, spread: dOf(R.spread), fibers: R.fibers.map(dOf), ribs: R.ribs.map(dOf), ttl: R.ttl.map((t) => t.textContent),
+    fills: [R.wf.z, R.wf.p, R.wf.o].map((a) => a.map((e) => e._f)) };
 }
 function stopMorph() {
   const M = R?.morph;
   if (!M) return;
   R.morph = null;
   for (const a of M) a.cancel();
+  for (const e of M.tmp || []) e.remove();
   R.svg.classList.remove("qf-morph", "qf-fresh");
 }
 function morph(from) {
@@ -755,7 +784,7 @@ function morph(from) {
   };
   const kept = new Set();   // 새 그림의 같은 것으로 옮겨 가는 옛것
   for (const e of now) if (!was.has(e)) { const o = byKey.get(keyOf(e)); if (o && glide(o, e)) kept.add(o); else rest.push([e, e.getBBox()]); }
-  // 새것: 물결. 틀보다 위 (카드 · input 줄)는 바로, 그 아래는 그 물결대로. h_t ↔ z_{t−1} (같은 자리, SLOT)은 기다리지 않고 겹쳐 바뀜
+  // 새것: 물결. 틀보다 위 (카드 · input 줄)는 바로, 그 아래는 그 물결대로. h_t ↔ z_{t−1} (같은 자리, SLOT)은 기다리지 않고 겹쳐 바뀜 (without h ↔ fly-worldmodel은 turn)
   const SLOT = ["gru", "zp"], swap = (e) => SLOT.includes(e.dataset.part) && gone.some((o) => SLOT.includes(o.dataset.part) && o.dataset.part !== e.dataset.part && Math.abs(o.getBBox().y - e.getBBox().y) < 2);
   const low = rest.filter(([e, b]) => e.dataset.part && e.dataset.fl !== "lane" && b.y >= WMF.y).map(([, b]) => b.y), y0 = Math.min(...low);
   if (sp) split(M, from);
@@ -763,6 +792,10 @@ function morph(from) {
   const start = framed(from.mode) && framed() ? MO.late : MO.start, T = (y) => sp ? (y >= BRF.y ? SP.lo + Math.max(0, y - BR.sy) / MO.v : SP.up + Math.max(0, y - IN.cyW - IN.ch) / MO.v) : (y < WMF.y ? 80 + Math.max(0, y - CARD.y - CARD.h) / MO.v : start + Math.max(0, y - y0) / MO.v);
   for (const [e, b] of rest) {
     const fl = e.dataset.fl;
+    if (!fl && isTurn(from.mode, R.mode) && SLOT.includes(e.dataset.part)) {
+      const word = e.hasAttribute("font-style"), o = gone.find((g) => SLOT.includes(g.dataset.part) && g.hasAttribute("font-style") === word);
+      if (o) { hide(o); turn(M, from, o, e); continue; }
+    }
     if (jo) {   // 합쳐질 때: 가운데 그림은 무리째 (merge), 제목 · 왼쪽 이름 · action 줄 · (DreamerV3에서 오면) input 줄만 여기서
       const p = e.dataset.part;
       if (!p) fade(e, 220);   // 옛 제목이 사라진 뒤
@@ -1214,6 +1247,7 @@ function layoutLinks() {
 
 // 게임 한 스텝마다: 관측 → 카드 막대 · 가닥 진하기 · input 칸 · 특징 · 상태 칸 · Q-table 열
 //   x: 두 틀 구조는 explorer.js source() — { wm: { e, h, z, prior, recon, reward, value }, rates, act },
+//      without z · without h는 of: "noz" · "noh" (값을 계산한 모델)도 있음,
 //      Q-learning · DQN은 그 모델의 이번 스텝 (sim/agents.js choose: q, k, random, x1, phi … + act = 게임에 들어간 행동), 없으면 null
 export function updateQFlow(obs, x) {
   if (!obs || !R) return;
@@ -1263,7 +1297,7 @@ export function updateQFlow(obs, x) {
 // 뒤의 셋은 학습한 모델이 없어 그 모델이 만들 값은 빈 칸이고, 실제로 있는 입력 (o_t, e_t, z_{t−1}, 화면) · 뇌만 값이 있다 (updateWM)
 function buildWM(gW) {
   R.wfr = [];   // 두 틀 (split)
-  const F = R.wf = { e: [], h: [], zp: [], z: [], p: [], eC: [], o: [], rvT: [], sens: [], mid: [], dn: [], a: [] };
+  const F = R.wf = { e: [], h: [], zp: [], z: [], p: [], eC: [], hC: [], o: [], rvT: [], sens: [], mid: [], dn: [], a: [] };
   const TA = R.tutAW = {}, TL = (R.tutLab ??= {});
   for (const m of FRAMED) { TA[m] = {}; TL[m] ??= {}; }
   // 이 뒤로 그리는 것이 보이는 구조들 (인자 없음 = 넷 다)
@@ -1290,8 +1324,9 @@ function buildWM(gW) {
     return g;
   };
   const val = (v, d = 3) => (v == null || Number.isNaN(v) ? "" : ` = ${v < 0 ? "−" : ""}${Math.abs(v).toFixed(d)}`);
-  const un = () => (R.mode === "wm" ? "" : "<br>blank: this model is not trained");   // 구조만 있는 모델의 빈 칸
-  const bor = () => (R.mode === "wm" ? "" : " (value from fly-worldmodel)");           // 구조만 있는 모델에서 빌려 온 값
+  const live = () => R.mode === "wm" || R.wx?.of === R.mode;                          // 학습한 모델의 값이 있는 구조 (fly-worldmodel · without z · without h)
+  const un = () => (live() ? "" : "<br>blank: this model is not trained");             // 구조만 있는 모델의 빈 칸
+  const bor = () => (live() ? "" : " (value from fly-worldmodel)");           // 구조만 있는 모델에서 빌려 온 값
   // 칸 사이 틈을 눌러도 그 부분이 열리게 뒤에 보이지 않는 판 (틈에서 틀을 누르면 계산 화면이 닫혀 버림)
   const hit = (g, x, y, w, h) => el("rect", { x, y, width: w, height: h, fill: "transparent", class: "qf-hit" }, g);
 
@@ -1449,7 +1484,7 @@ function buildWM(gW) {
   vec256(c1, aV, "zp", "zprev", F.zp, (i) => tipHTML(`z<sub>t−1</sub> · ${zn(i)}`, "", `${R.wv?.wm?.zPrev?.[i] > 0.5 ? "<b>picked</b> a step ago" : "not picked"}${bor()}<br>with no memory h<sub>t</sub>, only the last state and action [z<sub>t−1</sub>; a<sub>t−1</sub>] carry over from step to step`));
   under("noz");
   vec256(NZ.x0, aV, "enc", "enc", F.eC, eTip);
-  vec256(NZ.x0, bV, "gru", "gru", null, tipHTML("h<sub>t</sub>", "256", `memory: the GRU updates it from h<sub>t−1</sub>, e<sub>t</sub> and a<sub>t−1</sub>. With no z<sub>t</sub>, the observation enters here${NT}`));
+  vec256(NZ.x0, bV, "gru", "gru", F.hC, (i) => tipHTML(`h<sub>t</sub>[${i}]${val(R.wv?.wm?.h?.[i])}`, "", `memory: the GRU updates it from h<sub>t−1</sub>, e<sub>t</sub> and a<sub>t−1</sub>. With no z<sub>t</sub>, the observation enters here${un()}`));
   under("dv3");
   vec256(c0, dA - RW.vh, "enc", "enc", null, tipHTML("e<sub>t</sub>", "1,024", `CNN output: four convolution layers shrink the 64 × 64 picture to 4 × 4 × 64${NT}`));
   vec256(c1, D3.a, "gru", "gru", null, tipHTML("h<sub>t</sub>", "2,048", `memory: a GRU in 8 blocks updates it from h<sub>t−1</sub>, z<sub>t−1</sub> and a<sub>t−1</sub>. The largest vector here, so it gets two rows${NT}`), e1, 2);
@@ -1632,15 +1667,16 @@ function makeBins() {
 }
 // 한 스텝: 칸 색만 바꾼다 (같은 색이면 건너뜀)
 const setFill = (e, c) => { if (e._f !== c) { e._f = c; e.setAttribute("fill", c); } };
-// 구조마다 실제로 있는 값만 칠하고 나머지는 빈 칸. without h · without z는 학습한 모델이 없어, 그 모델이 받을 입력
-//   (e_t, z_{t−1}: 계산 화면과 같이 fly-worldmodel에서 빌림)만 값이 있다. DreamerV3는 화면 그림 x_t만. R.wv = 지금 보이는 값 (풍선 도움말도 이것을 읽음)
+// 구조마다 실제로 있는 값만 칠하고 나머지는 빈 칸. fly-worldmodel · without z · without h (x.of = "noz" · "noh", 2026-12-30 학습)는 모두 그 모델의 값.
+//   그 둘의 가중치 파일이 없으면 받을 입력 (e_t, z_{t−1}: 계산 화면과 같이 fly-worldmodel에서 빌림)만 값이 있다. DreamerV3는 화면 그림 x_t만. R.wv = 지금 보이는 값 (풍선 도움말도 이것을 읽음)
 function updateWM(x) {
   const F = R.wf, m = R.mode;
   if (!F || !x) return;
   R.wx = x;
   if (m === "dv3") drawScreen();
   const w = x.wm || {}, brain = m !== "dv3";
-  const v = m === "wm" ? w : m === "noh" ? { e: w.e, zPrev: x.zPrev } : m === "noz" ? { e: w.e } : {};
+  // x.of가 다른 구조면 구조를 막 바꾼 순간의 앞 구조 값 (곧 새 값이 옴)
+  const v = x.of ? (x.of === m ? w : {}) : m === "wm" ? w : m === "noh" ? { e: w.e, zPrev: x.zPrev } : m === "noz" ? { e: w.e } : {};
   R.wv = { wm: v, act: brain ? x.act : null };
   const cl = (q) => Math.min(1, Math.max(0, q || 0));
   const fill = (cells, a, col) => { for (let i = 0; i < cells.length; i++) setFill(cells[i], a ? col(a[i], i) : BLANK); };
@@ -1651,6 +1687,7 @@ function updateWM(x) {
     if (m === "wm") fill(F.h, v.h, sgn);
     else fill(F.zp, v.zPrev, unitC);
   }
+  if (m === "noz") fill(F.hC, v.h, sgn);
   if (brain) {
     fill(F.o, v.recon ?? new Array(36).fill(0), (q, i) => shade(GROUPS[R.cellG[i]].c, cl(q)));
     [v.reward, v.value].forEach((q, j) => {

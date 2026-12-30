@@ -959,7 +959,7 @@ function setArch(a, instant = false) {   // instant: 처음 화면을 정할 때
   // Q-learning · DQN: 왼쪽 2/3 전체를 흐름 그림 하나로 (qflow.js). 둘은 같은 그림에서 가운데 단계만 바뀜 (DQN = Q-learning을 고친 것).
   // 다른 구조로 돌아오면 그림 · 상세 칸이 다시 보인 뒤 fitFlow가 잰다
   document.querySelector(".explorer .left")?.classList.toggle("qlmode", flowView());
-  showQFlow(flowView(), { obsName: OBS_NAME, actName: QNAME, mode: FLOW_MODE[a], onFocus: onQFocus, groups, agents: init.agents, instant });
+  showQFlow(flowView(), { obsName: OBS_NAME, actName: QNAME, mode: FLOW_MODE[a], onFocus: onQFocus, groups, agents: init.agents, instant, now: wf ? source() : null });   // now: 이 구조의 지금 값 (전환이 새 값으로 시작하게)
   // DQN 때 띠에 맞추려고 준 위아래 여백을 먼저 지워야 두 칸의 경계를 제대로 잰다
   const wmHalf = document.querySelector(".explorer .half.wm");
   if (wmHalf) { wmHalf.style.paddingTop = ""; wmHalf.style.paddingBottom = ""; }
@@ -1156,6 +1156,9 @@ function source() {
   const { f, rates } = last;
   if (mode === "real") {
     const wm = f.wm;
+    // without z · without h: 학습한 그 모델이 이번 스텝에 계산한 값 (sim/compare_models.js). of = 값의 주인, x = 계산 화면용 가중치
+    const key = noZ ? "noz" : noH ? "noh" : null, own = key && init.compare?.[key] && f.compare?.[key];
+    if (own) return { label: `step ${f.step}`, obs: f.obs, act: f.action, rates, of: key, x: init.compare[key].x, wm: own, hPrev: own.hPrev, zPrev: own.zPrev, aIn: own.aIn, io: f.brain_io };
     return {
       label: `step ${f.step}`, obs: f.obs, act: f.action, rates, agent: agentStep(f),
       wm: wm && { h: wm.h, z: wm.z, prior: wm.prior_probs, post: wm.z_probs, e: wm.embed, aIn: wm.a_prev, recon: wm.recon,
@@ -1288,6 +1291,7 @@ function linearItems(st, W, inItem, bLab, yLab, outLab) {
 }
 
 // ---------- without h_t: 계산 화면도 h_t 없이 (구조만) ----------
+// 학습한 모델(data/noh_weights)이 있으면 쓰지 않는다 (2026-12-30부터, without z와 같음). 파일이 없을 때만 이것:
 // h_t 없는 모델은 학습하지 않았으므로 가중치 · 편향 · 출력은 값 없는 칸(blank)으로, 지금 실제로 있는 입력
 // (z_{t−1}, a_{t−1}, e_t, z_t)만 값으로 보여 준다. 식 · 단계 · 행렬 크기는 h_t 없는 구조를 따른다:
 //   사전 p(ẑ_t | z_{t−1}, a_{t−1}), 사후 q(z_t | z_{t−1}, a_{t−1}, e_t), 머리들은 z_t만 입력 (256)
@@ -1345,6 +1349,7 @@ function headsBlank(sub, inItem, inTex) {
 }
 
 // ---------- without z_t: 계산 화면도 z_t 없이 (구조만) ----------
+// 학습한 모델(data/noz_weights)이 있으면 쓰지 않는다 (2026-12-30부터): wmLayer가 그 모델의 값으로 fly-worldmodel과 같은 화면을 그림. 파일이 없을 때만 이것
 // z_t가 없으면 관측이 들어갈 곳이 h_t뿐이라 GRU 입력이 [e_t; a_{t−1}] (256 + 3)이 되고, 머리들은 h_t (256)만 받는다.
 // 지금 실제로 있는 입력(e_t, a_{t−1}, 머리의 h_t)만 값으로 보여 주고, 가중치 · 출력과 이 모델의 h_{t−1} · g_t · 게이트는 빈 칸
 function wmLayerNoZ(s) {
@@ -1560,10 +1565,16 @@ function wmLayer(s) {
   if (wf && wmSel === "qobs") return obsLayer(s);   // fly-worldmodel 흐름 그림의 카드 · input 칸 (Q-learning과 같은 계산)
   if (ql && QL_KEYS.includes(wmSel)) return qlLayer(s);
   if (dqn && DQN_KEYS.includes(wmSel)) return dqnLayer(s);
-  if (noH && ["zprior", "zpost", "rew", "ret", "dec"].includes(wmSel) && mode === "real") return { ...wmLayerNoH(s), note: "structure only · no model without h" };
-  if (noZ && ["gru", "rew", "ret", "dec"].includes(wmSel) && mode === "real") return { ...wmLayerNoZ(s), note: "structure only · no model without z" };
+  if (noH && !s.x && ["zprior", "zpost", "rew", "ret", "dec"].includes(wmSel) && mode === "real") return { ...wmLayerNoH(s), note: "structure only · no model without h" };
+  if (noZ && !s.x && ["gru", "rew", "ret", "dec"].includes(wmSel) && mode === "real") return { ...wmLayerNoZ(s), note: "structure only · no model without z" };
   if (dv3) return dv3WMLayer(s);   // DreamerV3: 공식 코드 구조 (CNN, block GRU, RMSNorm …), 구조만
-  const w = s.wm, x = init.explain, real = mode === "real", h = w.h, z = w.z;
+  // nz: 학습한 without z. GRU는 z_{t−1} 대신 e_t를, 머리들은 [h_t; z_t] 대신 h_t만 받고 나머지 계산은 같다
+  // nh: 학습한 without h. 사전 · 사후는 h_t 대신 [z_{t−1}; a_{t−1}]를, 머리들은 z_t만 받는다
+  const w = s.wm, x = s.x || init.explain, nz = s.of === "noz", nh = s.of === "noh", real = mode === "real", NO = new Float32Array(0), h = nh ? NO : w.h, z = nz ? NO : w.z;
+  // 사전 · 사후의 조건: h_t (fly-worldmodel) 또는 [z_{t−1}; a_{t−1}] (without h). cond* = 값 · 식 · 이름 · 조건부 기호 속 글자
+  const zaName = (i) => (i < 256 ? `z_{t−1} ${ZNAME(i)}` : `a_{t−1} ${ACT_NAME(i - 256)}`);
+  const cond = nh ? cat(s.zPrev, s.aIn) : h, condTex = nh ? "z_{t-1};\\,a_{t-1}" : "h_t", condName = nh ? "z_{t-1}; a_{t-1}" : "h_t";
+  const given = nh ? "z_{t-1},a_{t-1}" : "h_t", givenName = nh ? "z_{t-1}, a_{t-1}" : "h_t";
   // 표기 규칙 (legend.js의 Symbols 표와 같음): 층 k의 가중치 · 편향 W^m_k, b^m_k, 활성화 전 y^m_k, 후 x^m_k.
   // 모듈 m: e 인코더, d 디코더, p 사전, q 사후, r 보상, R 리턴(가치), g GRU 입력. GRU 게이트는 Γ_u, Γ_r, 후보 h̃_t
   if (wmSel === "enc") {
@@ -1579,7 +1590,8 @@ function wmLayer(s) {
     ] };
   }
   if (wmSel === "gru") {
-    const q = x.sequence(s.hPrev, s.zPrev, s.aIn), W = x.W;
+    const q = x.sequence(s.hPrev, nz ? w.e : s.zPrev, s.aIn), W = x.W;
+    const inTex = nz ? "e_t" : "z_{t-1}", inName = nz ? (i) => `e_t #${i + 1}` : (i) => `z_{t−1} ${ZNAME(i)}`;
     const gt = () => V(q.x, "g_t", "signed", "i"), hp = () => V(q.hPrev, "h_{t-1}", "signed", "k");
     // PyTorch 게이트 이름(u, r) → 화면 이름 Γ_u, Γ_r.
     // 게이트(0~1)도 다른 값과 같은 회색 눈금(−4 ~ 4)으로 칠한다: GRU 단계마다 눈금이 하나뿐이라 구석 막대 하나로 읽힌다
@@ -1588,8 +1600,8 @@ function wmLayer(s) {
       M(W[`gru.${g}_hh`], `W_{h${g}}`, "j", "k"), op("·"), hp(), op("+"), V(add(W[`gru.b${g}_ih`].data, W[`gru.b${g}_hh`].data), `b_${g}`, "signed", "j"),
       fn("σ"), V(q[g], `Γ_${g}`, "signed", "j")] });
     return { title: "Deterministic state h_t (GRU)", sub: `${s.label} · 461,824 parameters`, steps: [
-      { chip: "Input g_t", tex: "y^{g}=W_{g}\\,[z_{t-1};\\,a_{t-1}]+b_{g},\\qquad g_t=\\mathrm{SiLU}\\big(\\mathrm{LN}(y^{g})\\big)",
-        items: [M(W["img_in.0.weight"], "W_g"), op("·"), V(q.inp, "[z_{t-1}; a_{t-1}]", "signed", "i", { names: (i) => (i < 256 ? `z_{t−1} ${ZNAME(i)}` : `a_{t−1} ${ACT_NAME(i - 256)}`) }),
+      { chip: "Input g_t", tex: `y^{g}=W_{g}\\,[${inTex};\\,a_{t-1}]+b_{g},\\qquad g_t=\\mathrm{SiLU}\\big(\\mathrm{LN}(y^{g})\\big)`,
+        items: [M(W["img_in.0.weight"], "W_g"), op("·"), V(q.inp, `[${inTex}; a_{t-1}]`, "signed", "i", { names: (i) => (i < 256 ? inName(i) : `a_{t−1} ${ACT_NAME(i - 256)}`) }),
           op("+"), V(W["img_in.0.bias"].data, "b_g", "signed", "j"), op("="), V(q.pre, "y^g", "signed", "j"), fn("LN, SiLU"), V(q.x, "g_t", "signed", "j")] },
       gate("u", "Update Γ_u", "\\Gamma_u=\\sigma\\big(W_{gu}\\,g_t+W_{hu}\\,h_{t-1}+b_u\\big)"),
       gate("r", "Reset Γ_r", "\\Gamma_r=\\sigma\\big(W_{gr}\\,g_t+W_{hr}\\,h_{t-1}+b_r\\big)"),
@@ -1602,36 +1614,36 @@ function wmLayer(s) {
     ] };
   }
   if (wmSel === "zprior") {
-    const pr = x.prior(h), p0 = pr.steps[0], p1 = pr.steps[1];
-    return { title: "Prior p(ẑ_t | h_t)", sub: `${s.label} · 132,096 parameters`, steps: [
-      { chip: "Prior 1", tex: "y^{p}=W^{p}_{1}\\,h_t+b^{p}_{1},\\qquad x^{p}=\\mathrm{SiLU}\\big(\\mathrm{LN}(y^{p})\\big)",
-        items: linearItems(p0, "W^p_1", V(h, "h_t", "signed", "i"), "b^p_1", "y^p", "x^p") },
+    const pr = x.prior(cond), p0 = pr.steps[0], p1 = pr.steps[1];
+    return { title: `Prior p(ẑ_t | ${givenName})`, sub: `${s.label} · ${nh ? "132,864" : "132,096"} parameters`, steps: [
+      { chip: "Prior 1", tex: `y^{p}=W^{p}_{1}\\,${nh ? `[${condTex}]` : condTex}+b^{p}_{1},\\qquad x^{p}=\\mathrm{SiLU}\\big(\\mathrm{LN}(y^{p})\\big)`,
+        items: linearItems(p0, "W^p_1", V(cond, nh ? `[${condName}]` : condName, "signed", "i", nh ? { names: zaName } : {}), "b^p_1", "y^p", "x^p") },
       // 상상 중에는 이 사전 분포에서 그룹마다 범주를 하나씩 뽑은 것이 z_t (실행 중인 모델이 실제로 뽑은 z를 보여 줌)
-      { chip: "Prior 2", tex: "p(\\hat z_t\\mid h_t)=\\mathrm{softmax}_{16}\\big(W^{p}_{2}\\,x^{p}+b^{p}_{2}\\big)" + (real ? "" : ",\\quad z_t\\sim p(\\hat z_t\\mid h_t)"),
-        items: [M(p1.W, "W^p_2", "g", "i"), op("·"), V(p1.input, "x^p", "signed", "i"), fn("+ b^p_2, softmax"), G16(pr.probs, "p(ẑ_t | h_t)"),
+      { chip: "Prior 2", tex: `p(\\hat z_t\\mid ${given})=\\mathrm{softmax}_{16}\\big(W^{p}_{2}\\,x^{p}+b^{p}_{2}\\big)` + (real ? "" : ",\\quad z_t\\sim p(\\hat z_t\\mid h_t)"),
+        items: [M(p1.W, "W^p_2", "g", "i"), op("·"), V(p1.input, "x^p", "signed", "i"), fn("+ b^p_2, softmax"), G16(pr.probs, `p(ẑ_t | ${givenName})`),
           ...(real ? [] : [fn("sample"), G16(z, "z_t", "onehot")])] },
     ] };
   }
   if (wmSel === "zpost") {
     if (!real) return { title: "Posterior q(z_t | h_t, e_t)", sub: `${s.label} · not used`, steps: [{ chip: "off", tex: "q(z_t\\mid h_t,e_t)" }] };
-    const e = w.e || x.encoder(s.obs)[2].pre, po = x.posterior(h, e), q0 = po.steps[0], q1 = po.steps[1];
-    return { title: "Posterior q(z_t | h_t, e_t)", sub: `${s.label} · 197,632 parameters`, steps: [
-      { chip: "Posterior 1", tex: "y^{q}=W^{q}_{1}\\,[h_t;\\,e_t]+b^{q}_{1},\\qquad x^{q}=\\mathrm{SiLU}\\big(\\mathrm{LN}(y^{q})\\big)",
-        items: linearItems(q0, "W^q_1", V(q0.input, "[h_t; e_t]", "signed", "i", { names: (i) => (i < 256 ? `h_t #${i + 1}` : `e_t #${i - 255}`) }), "b^q_1", "y^q", "x^q") },
+    const e = w.e || x.encoder(s.obs)[2].pre, po = x.posterior(cond, e), q0 = po.steps[0], q1 = po.steps[1];
+    return { title: `Posterior q(z_t | ${givenName}, e_t)`, sub: `${s.label} · ${nh ? "198,400" : "197,632"} parameters`, steps: [
+      { chip: "Posterior 1", tex: `y^{q}=W^{q}_{1}\\,[${condTex};\\,e_t]+b^{q}_{1},\\qquad x^{q}=\\mathrm{SiLU}\\big(\\mathrm{LN}(y^{q})\\big)`,
+        items: linearItems(q0, "W^q_1", V(q0.input, `[${condName}; e_t]`, "signed", "i", { names: (i) => (i >= cond.length ? `e_t #${i - cond.length + 1}` : nh ? zaName(i) : `h_t #${i + 1}`) }), "b^q_1", "y^q", "x^q") },
       // z_t: 이 사후 분포에서 그룹마다 범주를 하나씩 뽑은 것 (실행 중인 모델이 실제로 뽑은 z)
-      { chip: "Posterior 2", tex: "q(z_t\\mid h_t,e_t)=\\mathrm{softmax}_{16}\\big(W^{q}_{2}\\,x^{q}+b^{q}_{2}\\big),\\quad z_t\\sim q(z_t\\mid h_t,e_t)",
-        items: [M(q1.W, "W^q_2", "g", "i"), op("·"), V(q1.input, "x^q", "signed", "i"), fn("+ b^q_2, softmax"), G16(po.probs, "q(z_t | h_t, e_t)"), fn("sample"), G16(z, "z_t", "onehot")] },
+      { chip: "Posterior 2", tex: `q(z_t\\mid ${given},e_t)=\\mathrm{softmax}_{16}\\big(W^{q}_{2}\\,x^{q}+b^{q}_{2}\\big),\\quad z_t\\sim q${nh ? "" : "(z_t\\mid h_t,e_t)"}`,
+        items: [M(q1.W, "W^q_2", "g", "i"), op("·"), V(q1.input, "x^q", "signed", "i"), fn("+ b^q_2, softmax"), G16(po.probs, `q(z_t | ${givenName}, e_t)`), fn("sample"), G16(z, "z_t", "onehot")] },
     ] };
   }
   // 출력 머리: 보상 r̂_t, 가치 v̂_t (critic, 앞으로 받을 보상의 합), 복원 관측 ô_t. 보상 · 가치는 255 구간(symlog 눈금 β_k)의 확률로 예측
-  const hzName = (i) => (i < 256 ? `h_t #${i + 1}` : `z_t ${ZNAME(i - 256)}`);
+  const hzName = (i) => (nh ? `z_t ${ZNAME(i)}` : i < 256 ? `h_t #${i + 1}` : `z_t ${ZNAME(i - 256)}`), hz = nz ? "h_t" : nh ? "z_t" : "[h_t; z_t]", hzTex = nz ? "h_t" : nh ? "z_t" : "[h_t;\\,z_t]";
   // 디코더와 같은 모양으로 세 단계: 은닉층 1 · 2 (LN, SiLU) → 출력층(255 구간 점수 → 확률 → symexp)
   const binHead = (hd, m, title, chip, out, params, binWord) => {
     const [l0, l1, l2] = hd.steps;
-    const hid = (k) => `y^{${m}}_{${k}}=W^{${m}}_{${k}}\\,${k === 1 ? "[h_t;\\,z_t]" : `x^{${m}}_{1}`}+b^{${m}}_{${k}},\\qquad x^{${m}}_{${k}}=\\mathrm{SiLU}\\big(\\mathrm{LN}(y^{${m}}_{${k}})\\big)`;
+    const hid = (k) => `y^{${m}}_{${k}}=W^{${m}}_{${k}}\\,${k === 1 ? hzTex : `x^{${m}}_{1}`}+b^{${m}}_{${k}},\\qquad x^{${m}}_{${k}}=\\mathrm{SiLU}\\big(\\mathrm{LN}(y^{${m}}_{${k}})\\big)`;
     return { title, sub: `${s.label} · ${params} parameters`, steps: [
       { chip: `${chip} 1`, tex: hid(1),
-        items: linearItems(l0, `W^${m}_1`, V(l0.input, "[h_t; z_t]", "signed", "i", { names: hzName }), `b^${m}_1`, `y^${m}_1`, `x^${m}_1`) },
+        items: linearItems(l0, `W^${m}_1`, V(l0.input, hz, "signed", "i", { names: hzName }), `b^${m}_1`, `y^${m}_1`, `x^${m}_1`) },
       { chip: `${chip} 2`, tex: hid(2),
         items: linearItems(l1, `W^${m}_2`, V(l1.input, `x^${m}_1`, "signed", "i"), `b^${m}_2`, `y^${m}_2`, `x^${m}_2`) },
       { chip: `${chip} 3`, tex: `\\hat ${out}_t=\\mathrm{symexp}\\Big(\\sum_{k=1}^{255}\\mathrm{softmax}(\\ell^{${m}})_k\\,\\beta_k\\Big),\\quad \\ell^{${m}}=W^{${m}}_{3}\\,x^{${m}}_{2}+b^{${m}}_{3}`,
@@ -1640,12 +1652,12 @@ function wmLayer(s) {
           fn("symexp(Σ_k · β_k)"), num(f2(hd.value), `${out === "r" ? "r̂" : "v̂"}_t`)] },
     ] };
   };
-  if (wmSel === "rew") return binHead(x.reward(h, z), "r", "Reward head", "Reward", "r", "263,679", "reward");
-  if (wmSel === "ret") return binHead(x.ret(h, z), "v", "Value head", "Value", "v", "263,679", "value");
+  if (wmSel === "rew") return binHead(x.reward(h, z), "r", "Reward head", "Reward", "r", nz || nh ? "198,143" : "263,679", "reward");
+  if (wmSel === "ret") return binHead(x.ret(h, z), "v", "Value head", "Value", "v", nz || nh ? "198,143" : "263,679", "value");
   const dec = x.decoder(h, z), d0 = dec.steps[0], d1 = dec.steps[1], d2 = dec.steps[2];
-  return { title: "Decoder", sub: `${s.label} · 207,396 parameters`, steps: [
-    { chip: "Decoder 1", tex: "y^{d}_{1}=W^{d}_{1}\\,[h_t;\\,z_t]+b^{d}_{1},\\qquad x^{d}_{1}=\\mathrm{SiLU}\\big(\\mathrm{LN}(y^{d}_{1})\\big)",
-      items: linearItems(d0, "W^d_1", V(d0.input, "[h_t; z_t]", "signed", "i", { names: hzName }), "b^d_1", "y^d_1", "x^d_1") },
+  return { title: "Decoder", sub: `${s.label} · ${nz || nh ? "141,860" : "207,396"} parameters`, steps: [
+    { chip: "Decoder 1", tex: `y^{d}_{1}=W^{d}_{1}\\,${hzTex}+b^{d}_{1},\\qquad x^{d}_{1}=\\mathrm{SiLU}\\big(\\mathrm{LN}(y^{d}_{1})\\big)`,
+      items: linearItems(d0, "W^d_1", V(d0.input, hz, "signed", "i", { names: hzName }), "b^d_1", "y^d_1", "x^d_1") },
     { chip: "Decoder 2", tex: "y^{d}_{2}=W^{d}_{2}\\,x^{d}_{1}+b^{d}_{2},\\qquad x^{d}_{2}=\\mathrm{SiLU}\\big(\\mathrm{LN}(y^{d}_{2})\\big)",
       items: linearItems(d1, "W^d_2", V(d1.input, "x^d_1", "signed", "i"), "b^d_2", "y^d_2", "x^d_2") },
     { chip: "Decoder 3", tex: "\\hat o_t=\\mathrm{clip}_{[0,1]}\\big(W^{d}_{3}\\,x^{d}_{2}+b^{d}_{3}\\big)",

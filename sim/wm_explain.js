@@ -20,11 +20,12 @@ const sigmoid = (x) => 1 / (1 + Math.exp(-x));
 const silu = (x) => x * sigmoid(x);
 
 export class WMExplain {
-  static async load(base = "data/") {
+  // name: 가중치 파일 이름 (wm = fly-worldmodel, noz = without z, noh = without h)
+  static async load(base = "data/", name = "wm") {
     try {
       const [meta, buf] = await Promise.all([
-        fetch(base + "wm_weights.json").then((r) => (r.ok ? r.json() : null)),
-        fetch(base + "wm_weights.bin").then((r) => (r.ok ? r.arrayBuffer() : null)),
+        fetch(base + name + "_weights.json").then((r) => (r.ok ? r.json() : null)),
+        fetch(base + name + "_weights.bin").then((r) => (r.ok ? r.arrayBuffer() : null)),
       ]);
       return meta && buf ? new WMExplain(meta, buf) : null;
     } catch {
@@ -45,7 +46,7 @@ export class WMExplain {
       this.W[name] = { data, rows: a.shape[0], cols: a.shape[1] || 1, name };
     }
     // GRU 가중치는 [reset; update; candidate] 세 덩어리를 따로 보여 준다
-    for (const part of ["ih", "hh"]) {
+    if (this.W["gru.weight_ih"]) for (const part of ["ih", "hh"]) {   // without h에는 GRU가 없음
       const w = this.W[`gru.weight_${part}`], b = this.W[`gru.bias_${part}`], D = w.rows / 3;
       ["r", "u", "n"].forEach((g, k) => {
         this.W[`gru.${g}_${part}`] = { data: w.data.subarray(k * D * w.cols, (k + 1) * D * w.cols), rows: D, cols: w.cols, name: `gru.${g}_${part}` };
@@ -123,7 +124,7 @@ export class WMExplain {
     return this.mlp("encoder", Float32Array.from(o), 2);
   }
 
-  // 결정적 상태 (GRU): h_t = f(h_{t−1}, z_{t−1}, a_{t−1})
+  // 결정적 상태 (GRU): h_t = f(h_{t−1}, z_{t−1}, a_{t−1}). without z는 z_{t−1} 자리에 e_t를 넣음
   sequence(hPrev, zPrev, aPrev) {
     const inp = new Float32Array(zPrev.length + aPrev.length);
     inp.set(zPrev); inp.set(aPrev, zPrev.length);
@@ -142,7 +143,7 @@ export class WMExplain {
     return { inp, pre, x, hPrev: Float32Array.from(hPrev), r, u, n, h, hn, oneMinusU: u.map((v) => 1 - v) };
   }
 
-  // 사전 ẑ_t ~ p(ẑ_t | h_t)
+  // 사전 ẑ_t ~ p(ẑ_t | h_t). without h는 h_t 자리에 [z_{t−1}; a_{t−1}]를 넣음 (사후도 같음)
   prior(h) {
     const steps = this.mlp("prior_net", Float32Array.from(h), 1);
     const probs = this.categorical(steps[1].pre);

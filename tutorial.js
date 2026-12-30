@@ -142,8 +142,8 @@ function wmTour(a) {
   const S = noH ? T_("z") : noZ ? T_("h") : `[${T_("h")}; ${T_("z")}]`;   // 머리들이 읽는 모델 상태
   const box = (k, p, extra) => ({ at: [k, p], side: "right", hint: extra.sel?.[1], ...extra });   // 노란 표시 = 고른 칸의 이름
   const INTRO = {
-    noh: ["Without h, piece by piece", `<p>A world model learns how the game works, so it can predict what comes next. This one has no memory ${T_("h")}: only the uncertain state ${T_("z")} links one step to the next. It is shown as structure only (not trained).</p><p>Under it, the fruit fly's connectome brain plays the game.</p>`],
-    noz: ["Without z, piece by piece", `<p>This world model keeps the memory ${T_("h")} but has no uncertain state ${T_("z")}, so it cannot express what it is unsure about. It is shown as structure only (not trained).</p><p>Under it, the fruit fly's connectome brain plays the game.</p>`],
+    noh: ["Without h, piece by piece", `<p>A world model learns how the game works, so it can predict what comes next. This one has no memory ${T_("h")}: only the uncertain state ${T_("z")} links one step to the next. It is trained on this game.</p><p>Under it, the fruit fly's connectome brain plays the game.</p>`],
+    noz: ["Without z, piece by piece", `<p>This world model keeps the memory ${T_("h")} but has no uncertain state ${T_("z")}, so it cannot express what it is unsure about. It is trained on this game.</p><p>Under it, the fruit fly's connectome brain plays the game.</p>`],
     full: ["fly-worldmodel, piece by piece", `<p>This project's model: a world model with both ${T_("h")} and ${T_("z")}, trained on this game, and the fruit fly's connectome brain, which plays it. All values are computed live.</p>`],
     dv3: ["DreamerV3 (2023), piece by piece", "<p>The published DreamerV3: it sees the screen as pixels, has a much larger memory, and acts with a learned Actor and Critic instead of a fly brain. It is shown as structure only (not trained here).</p>"],
   }[a];
@@ -279,19 +279,16 @@ const FW = [
 //   키가 다른 것: noh에는 gru 대신 zprev, noz에는 post · prior 없음, dv3에는 vec · ahat · sens · mid · dn 대신 link · crit · pi
 const step = (k) => FW.find((s) => s.at && [s.at].flat()[0] === k);
 const BRAIN = [step("ahat"), step("mid"), step("dn"), step("act")];
-const BLANK_NOTE = "<p>The brain runs live, but this world model is structure only: it is not trained here, so what it would compute stays blank.</p>";
 const PANEL_NOTE = `<p>Inside it, the ${Y("chips")} at the top and the ${Y("‹ ›")} arrows step through the computation; ✕ or Esc closes it.</p>`;
 const NOH = [
   { at: null, arena: OFF, noGame: true, title: "Without h, piece by piece",
-    body: `<p>This world model keeps the uncertain state ${T_("z")} but has no memory ${T_("h")}: only the last state ${TM("z")} links one step to the next. Below it, the same connectome brain plays the game.</p>` + BLANK_NOTE + NAV },
+    body: `<p>This world model keeps the uncertain state ${T_("z")} but has no memory ${T_("h")}: only the last state ${TM("z")} links one step to the next. Below it, the same connectome brain plays the game. Both are computed live.</p>` + NAV },
   SAME_GAME,
   step("card"),
   step("wmf"),
-  { at: "enc", side: "bottom", add: ["enc"], hint: "enc", title: `Encoder → ${T_("e")}`,
-    body: `<p>The encoder squeezes the 36 senses ${T_("o")} into ${T_("e")}, a vector of 256 numbers. Darker gray is further from zero.</p><p>The values shown are borrowed from fly-worldmodel, which is trained.</p>`
-      + click("Encoder", `Linear 1 → 2 → 3, ${T_("o")} → ${T_("e")}`) },
+  step("enc"),
   { at: "zprev", add: ["zprev"], hint: "zprev", title: `${TM("z")}: the last state`,
-    body: `<p>With no memory, only two things carry over from the step before: the last state ${TM("z")} and the last action ${TM("a")}. ${TM("z")} is 16 groups of 16 classes laid end to end, one class picked in each group, so 16 black cells (also borrowed).</p><p>In fly-worldmodel, the memory ${T_("h")} sits in this place.</p>`
+    body: `<p>With no memory, only two things carry over from the step before: the last state ${TM("z")} and the last action ${TM("a")}. ${TM("z")} is 16 groups of 16 classes laid end to end, one class picked in each group, so 16 black cells.</p><p>In fly-worldmodel, the memory ${T_("h")} sits in this place.</p>`
       + click("Prior", `its input is [${TM("z")}; ${TM("a")}]`) },
   { at: "post", side: "bottom", add: ["post"], hint: "post", title: `${T_("z")}: Posterior`,
     body: `<p>The Posterior q(${T_("z")} | ${TM("z")}, ${TM("a")}, ${T_("e")}) picks the new state. It reads ${T_("e")} from above, and [${TM("z")}; ${TM("a")}] joins from the right, each filling half of the way in.</p>`
@@ -309,17 +306,15 @@ const NOH = [
   { at: ".explorer .half.wm", side: "right", all: true, demo: ["zpost", 0, "post"], hint: "post", title: "Clicking a part",
     body: "<p>Clicking any part squeezes the picture to the left and opens its computation next to it. Here it is the Posterior; brain parts open the brain's computation in the same place.</p>" + PANEL_NOTE },
   { at: "wmf", side: "over", all: true, next: "full", title: "What is missing: memory",
-    body: `<p>Everything this model remembers has to fit through ${T_("z")}, one step at a time.</p><p>Next, fly-worldmodel has both ${T_("h")} and ${T_("z")}, and it is trained.</p>` },
+    body: `<p>Everything this model remembers has to fit through ${T_("z")}, one step at a time. On new games, it predicts what comes next worse than the other two world models.</p><p>Next, fly-worldmodel has both ${T_("h")} and ${T_("z")}.</p>` },
 ];
 const NOZ = [
   { at: null, arena: OFF, noGame: true, title: "Without z, piece by piece",
-    body: `<p>A world model learns how the game works, so it can predict what comes next. This one keeps a memory ${T_("h")} but has no uncertain state ${T_("z")}. Below it, the fruit fly's connectome brain plays the game.</p>` + BLANK_NOTE + NAV },
+    body: `<p>A world model learns how the game works, so it can predict what comes next. This one keeps a memory ${T_("h")} but has no uncertain state ${T_("z")}. Below it, the fruit fly's connectome brain plays the game. Both are computed live.</p>` + NAV },
   SAME_GAME,
   step("card"),
   step("wmf"),
-  { at: "enc", side: "bottom", add: ["enc"], hint: "enc", title: `Encoder → ${T_("e")}`,
-    body: `<p>The encoder squeezes the 36 senses ${T_("o")} into ${T_("e")}, a vector of 256 numbers. Darker gray is further from zero.</p><p>The values shown are borrowed from fly-worldmodel, which is trained.</p>`
-      + click("Encoder", `Linear 1 → 2 → 3, ${T_("o")} → ${T_("e")}`) },
+  step("enc"),
   { at: "gru", add: ["gru"], hint: "gru", title: `${T_("h")}: the memory`,
     body: `<p>With no ${T_("z")}, the observation can only enter here. The GRU takes ${T_("e")} straight from above and the last action ${TM("a")} from the right, and its gates decide how much of the old ${TM("h")} to keep.</p>`
       + click(`${T_("h")} (GRU)`, `input g<sub>t</sub>, update gate Γ<sub>u</sub>, reset gate Γ<sub>r</sub>, candidate h̃<sub>t</sub>, new ${T_("h")}`) },
@@ -332,7 +327,7 @@ const NOZ = [
   { at: ".explorer .half.wm", side: "right", all: true, demo: ["gru", 0, "gru"], hint: "gru", title: "Clicking a part",
     body: `<p>Clicking any part squeezes the picture to the left and opens its computation next to it. Here it is the memory ${T_("h")}; brain parts open the brain's computation in the same place.</p>` + PANEL_NOTE },
   { at: "wmf", side: "over", all: true, next: "noh", title: "What is missing: uncertainty",
-    body: `<p>With no ${T_("z")}, the model has a single guess at every step and no way to say that it is unsure.</p><p>Next, without h does the opposite: it keeps ${T_("z")} and drops the memory ${T_("h")}.</p>` },
+    body: `<p>With no ${T_("z")}, the model has a single guess at every step and no way to say that it is unsure. When a predator might or might not appear, it pictures something in between.</p><p>Next, without h does the opposite: it keeps ${T_("z")} and drops the memory ${T_("h")}.</p>` },
 ];
 const HZ = `[${T_("h")}; ${T_("z")}]`;
 const DV3 = [

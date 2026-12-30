@@ -8,6 +8,7 @@ import { FlyArena, N_EYE, seededRng, ARENA } from "./arena.js";
 import { ArenaRenderer } from "./arena_render.js";
 import { rulePolicy } from "./policies.js";
 import { loadAgents } from "./agents.js";
+import { loadCompare } from "./compare_models.js";
 
 const FPS = 20;
 const HORIZON = 15;         // 상상 길이
@@ -37,6 +38,7 @@ export class LocalSession {
   static async create(base, gameCanvas, onStatus = () => {}) {
     onStatus("Loading connectome brain…");
     const agents = loadAgents(base);   // 학습한 Q-learning · DQN (작아서 뇌와 함께)
+    const compare = loadCompare(base); // 학습한 비교용 월드모델 (without z · without h)
     const brain = await FlyBrain.load(base);
     let wm = null;
     try {
@@ -57,6 +59,7 @@ export class LocalSession {
     s.explain = explain;
     s.sense = sense;
     s.agents = await agents;
+    s.compare = await compare;
     return s;
   }
 
@@ -67,6 +70,7 @@ export class LocalSession {
     this.renderer = new ArenaRenderer(gameCanvas);
     this.mode = "brain";
     this.agents = {};
+    this.compare = {};         // 비교용 월드모델 { noz, noh }: 게임은 하지 않고 매 스텝 같은 관측 · 행동을 봄
     this.player = null;        // 뇌 대신 게임을 하는 학습한 모델 ("ql" | "dqn", main.js가 보이는 구조에 맞춰 정함). null이면 뇌
     this.paused = false;
     this.speed = 1;
@@ -94,7 +98,7 @@ export class LocalSession {
       // 하행뉴런 → 행동 읽기 가중치 (층 화면에서 뉴런별 기여도 계산용)
       readout: { neurons: Array.from(this.brain.readout_neurons), w: this.brain.readout_w, b: Array.from(this.brain.readout_b) },
       // 계산 화면용 (브라우저 실행에서만): 뇌 시뮬레이션 배열과 월드모델 가중치
-      sim: this.brain, explain: this.explain || null, sense_share: this.sense || null, agents: this.agents,
+      sim: this.brain, explain: this.explain || null, sense_share: this.sense || null, agents: this.agents, compare: this.compare,
     };
   }
 
@@ -103,6 +107,7 @@ export class LocalSession {
     this.obs = this.env.reset();
     this.brain.reset();
     this.wm?.newEpisode();
+    for (const m of Object.values(this.compare)) m.reset();
     this.total = 0;
     this.lastReward = 0;       // 지금 상태 t에 도착하며 받은 보상 (t−1 → t)
     this.lastEvents = [];      // 지금 상태 t에 도착하며 일어난 사건
@@ -222,6 +227,8 @@ export class LocalSession {
     const t = this.env.steps;
     const wmInfo = this.wm ? await this.worldModelInfo(obs) : null;
     if (gen !== this.gen) return null;      // 계산 도중 리셋됨 → 이 프레임은 버림
+    // 비교용 모델도 늘 계산해 둔다 (기억 h · 지난 z가 이어지도록, 그리고 멈춘 채 구조를 바꿔도 바로 보이게)
+    const compare = Object.fromEntries(Object.entries(this.compare).map(([k, m]) => [k, m.observe(obs)]));
     const brainBefore = this.brain.getState();   // 상태 t의 감각을 처리하기 전 뇌 (미리보기 상상의 시작점)
     const ioBefore = brainInputs(this.brain);
     const { rate } = this.brain.step(obs);
@@ -251,6 +258,7 @@ export class LocalSession {
     if (!terminal) {
       const res = this.env.step(action);
       this.wm?.setAction(action);
+      for (const m of Object.values(this.compare)) m.setAction(action);
       this.total += res.reward;
       this.lastReward = res.reward;
       this.lastEvents = res.events;
@@ -265,7 +273,7 @@ export class LocalSession {
       type: "frame", episode: this.episode, step: shown.step, mode: this.mode, level: this.env.level,
       rates, obs: Array.from(obs), action, agent, brain_action: brainAction, actionApplied: !terminal, cooldown: view.cooldown,
       reward: shown.reward, total: shown.total, score: shown.score, events: shown.events,
-      done: terminal, wm: wmInfo, brain_io: brainIO,
+      done: terminal, wm: wmInfo, compare, brain_io: brainIO,
       clamped: [...this.clamped],
     };
     // 꿈 재생: 마지막으로 완성된 상상 궤적의 뇌 활동을 한 스텝씩 돌려 보여 줌
