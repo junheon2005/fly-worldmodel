@@ -56,7 +56,7 @@
       const cmp = (a, b) => a.forEach((x, i) => { maxObs = Math.max(maxObs, Math.abs(x - b[i])); });
       cmp(obs, ep.obs[0]);
       ep.action.forEach((a, t) => {
-        const res = env.step(a);
+        const res = env.step([a[0], -a[1], a[2]]);   // 회전: 파이썬은 +왼쪽, 브라우저는 +오른쪽 (actions.js)
         cmp(res.obs, ep.obs[t + 1]);
         maxRew = Math.max(maxRew, Math.abs(res.reward - ep.reward[t]));
         if (res.events.join() !== ep.events[t].join()) eventMismatch++;
@@ -101,7 +101,7 @@
       let action;
       if (mode === "brain") action = brain.action();
       else if (mode === "klino") action = klino.act(obs);
-      else action = [(keys.ArrowUp || 0) - (keys.ArrowDown || 0), (keys.ArrowLeft || 0) - (keys.ArrowRight || 0), keys[" "] ? 1 : -1];
+      else action = [(keys.ArrowUp || 0) - (keys.ArrowDown || 0), (keys.ArrowRight || 0) - (keys.ArrowLeft || 0), keys[" "] ? 1 : -1];
       const res = env.step(action);
       obs = res.obs; total += res.reward;
       view.draw(env);

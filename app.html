@@ -8,7 +8,7 @@
   <!-- 층 계산 화면의 수식 (KaTeX) -->
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.min.js"></script>   <!-- defer: 로딩 화면이 먼저 보이게 (main.js보다는 먼저 실행됨) -->
   <script type="importmap">
     { "imports": {
         "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
@@ -16,7 +16,13 @@
     } }
   </script>
 </head>
-<body data-source="local">
+<body data-source="local" class="boot">
+  <!-- 로딩 화면: 아래 칸들은 준비가 끝나야 제 모습이 되므로 그때까지 모두 가림 (main.js booted에서 class="boot"를 뺌, style.css body.boot) -->
+  <div id="boot" role="status">
+    <b>Fly World Model</b>
+    <div class="boot-bar"><i id="boot-bar"></i></div>
+    <span id="boot-msg">Loading…</span>
+  </div>
   <!-- 머리줄을 아래 칸과 같은 두 구역으로: 왼쪽 = 그림 · 상세 칸에 쓰는 것, 오른쪽 = 게임에만 쓰는 것 -->
   <header class="split">
     <div class="hz hz-main">
@@ -29,8 +35,8 @@
         <!-- 연도 (교수님: 수업 보조이니 연도 · 간단한 역사): 처음 나온 해. 마우스를 올리면 출처 -->
         <button type="button" data-v="ql" class="on" aria-pressed="true" title="Q-learning: Watkins, 1989">Q-learning <span class="yr">1989</span></button>
         <button type="button" data-v="dqn" aria-pressed="false" title="Deep Q-Network: Mnih et al., 2013 (Nature 2015)">DQN <span class="yr">2013</span></button>
-        <button type="button" data-v="noz" aria-pressed="false">without z</button>
-        <button type="button" data-v="noh" aria-pressed="false">without h</button>
+        <button type="button" data-v="noz" aria-pressed="false">without <i>z</i></button>
+        <button type="button" data-v="noh" aria-pressed="false">without <i>h</i></button>
         <button type="button" data-v="full" aria-pressed="false">fly-worldmodel</button>
         <button type="button" data-v="dv3" aria-pressed="false" title="DreamerV3: Hafner et al., 2023 (Nature 2025)">DreamerV3 <span class="yr">2023</span></button>
       </nav>
@@ -38,7 +44,7 @@
       <button id="legend-btn" class="legend-btn" aria-haspopup="dialog" title="Colors, symbols and how to read each panel">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v6"/><path d="M12 7.6v.2"/></svg>Legend
       </button>
-      <span id="status" class="muted">Loading…</span>
+      <span id="status" class="muted"></span>
     </div>
     <div class="hz hz-game">
       <!-- 재생기처럼: 처음부터 · 재생/멈춤 · 속도(누를 때마다 ½× → 1× → 2× → 4×) -->
@@ -78,7 +84,7 @@
         <!-- 제목 없음: 칸 색(보라)과 왼쪽 틀이 월드모델임을 알려 줌 -->
           <div class="detail" id="wm-detail">
             <div class="view" id="wmv-statemap">
-              <h3>State map <span class="muted">· model state (h<sub>t</sub>, z<sub>t</sub>), 512-d, reduced to 2-D by PCA</span></h3>
+              <h3>State map <span class="muted">· model state (<i>h<sub>t</sub></i>, <i>z<sub>t</sub></i>), 512-d, reduced to 2-D by PCA</span></h3>
               <div class="wm-block" id="wm">
                 <canvas id="state-map" height="300"></canvas>
                 <div class="legend" id="map-legend"></div>
@@ -179,7 +185,7 @@
       </div>
       <h3>Reward <span class="muted" id="reward-num"></span></h3>
       <canvas id="reward-chart" height="70"></canvas>
-      <p class="muted hint" id="hint">Keyboard: ↑↓ forward/back, ←→ turn, Space jump</p>
+      <p class="muted hint" id="hint">Keyboard: ↑ forward (+1), ↓ back (−1), ← left (−1), → right (+1), Space jump (+1)</p>
       <label class="muted ghost-toggle"><input type="checkbox" id="ghost">
         Show imagined path <span class="ghost-key"></span> where the fly would go if it followed its imagined actions (next 15 steps)</label>
       <h3>Events</h3>
@@ -215,6 +221,6 @@
       </section>
     </div>
   </dialog>
-  <script type="module" src="main.js"></script>
+  <script type="module" src="main.js" onerror="document.getElementById('boot-msg').textContent = 'Could not load the page. Please reload it.'"></script>
 </body>
 </html>

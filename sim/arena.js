@@ -1,7 +1,7 @@
 // 2D 초파리 아레나 (브라우저용). env/fly_arena.py와 같은 규칙.
 //
 // 관측 36개: [먹이냄새 L, R, CO2 L, R, 왼눈 접근신호 × 16, 오른눈 × 16]
-// 행동 3개 (−1~1): [전진(음수 후진), 회전(+왼쪽), 점프(0.5 이상 발동)]
+// 행동 3개 (−1~1): [전진(음수 후진), 회전(−왼쪽 · +오른쪽), 점프(0.5 넘으면 발동)]. 뜻은 ../actions.js. 회전 부호만 env/fly_arena.py(+왼쪽)와 반대
 // 단위: 거리 mm, 시간 s
 
 export const N_EYE = 16;
@@ -13,6 +13,7 @@ const P = {
   jumpDist: 25, jumpCooldown: 10,
   foodSpread: 45, co2Spread: 20, foodRadius: 5,
   predatorRadius: 6, predatorLifetime: 60, loomingGain: 4,
+  co2Penalty: 0.3,   // CO2 가장 진한 곳에서 한 스텝에 깎이는 보상
 };
 
 const mod = (a, n) => ((a % n) + n) % n;
@@ -95,11 +96,12 @@ export class FlyArena {
     return Float32Array.from(o, (x) => clip(x + this.rng.normal(0, 0.005), 0, 1));
   }
 
-  reset() {
-    this.pos = this.randomPoint(P.radius * 0.6);
-    this.heading = this.rng.random() * 2 * Math.PI;
-    this.food = this.randomPoint(P.radius * 0.8);
-    this.co2 = this.randomPoint(P.radius * 0.7);
+  // at: 정해 둔 자리 { pos, heading, food, co2 } (튜토리얼, local_session.js STAGE). 없으면 무작위
+  reset(at = null) {
+    this.pos = at ? [...at.pos] : this.randomPoint(P.radius * 0.6);
+    this.heading = at ? at.heading : this.rng.random() * 2 * Math.PI;
+    this.food = at ? [...at.food] : this.randomPoint(P.radius * 0.8);
+    this.co2 = at ? [...at.co2] : this.randomPoint(P.radius * 0.7);
     this.predator = null;
     this.predatorAge = 0;
     this.prevAlpha = null;
@@ -120,7 +122,7 @@ export class FlyArena {
     this.events = [];
 
     // 이동
-    this.heading = mod(this.heading + turn * P.turnSpeed * P.dt, 2 * Math.PI);
+    this.heading = mod(this.heading - turn * P.turnSpeed * P.dt, 2 * Math.PI);   // heading은 왼쪽(반시계)이 +
     let stepLen = forward * P.walkSpeed * P.dt;
     if (forward < 0) stepLen *= 0.4;                       // 후진은 느림
     const jumped = jump > 0.5 && this.cooldown === 0;
@@ -148,7 +150,7 @@ export class FlyArena {
     this.prevFoodOdor = foodOdor;
 
     // CO2: 진한 곳에 있으면 벌점
-    reward -= 0.3 * gauss(this.pos, this.co2, P.co2Spread);
+    reward -= P.co2Penalty * gauss(this.pos, this.co2, P.co2Spread);
 
     // 포식자
     if (!this.predator) {

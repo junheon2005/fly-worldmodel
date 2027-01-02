@@ -27,6 +27,7 @@
 
     // 1) Python 기준 결과와 비교
     const ref = await fetch("data/brain_test.json").then((r) => r.json());
+    for (const o of ref.out) o[1] *= -1;   // 회전: 파이썬은 +왼쪽, 브라우저는 +오른쪽 (actions.js)
     brain.reset();
     brain.gfJump = false;          // 반사 점프 끔 = Python 뇌와 같은 행동 규칙
     let maxOut = 0, maxAct = 0, maxRate = 0, maxMean = 0, jumpMismatch = 0;

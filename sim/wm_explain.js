@@ -45,6 +45,13 @@ export class WMExplain {
       const data = halfToFloat(new Uint16Array(buf, a.offset, len));
       this.W[name] = { data, rows: a.shape[0], cols: a.shape[1] || 1, name };
     }
+    // 행동 입력의 회전 값: 학습은 +왼쪽, 브라우저는 −왼쪽 · +오른쪽 (../actions.js). 그 값을 받는 열만 뒤집으면 결과는 같다.
+    //   [z_{t−1} 또는 e_t (256); a_{t−1} (3); …]의 258번째 열. fly-worldmodel · without z는 GRU 입력, without h는 사전 · 사후
+    const turnCol = this.G * this.C + 1;
+    for (const k of this.W["gru.weight_ih"] ? ["img_in.0.weight"] : ["prior_net.0.weight", "post_net.0.weight"]) {
+      const w = this.W[k];
+      for (let j = 0; j < w.rows; j++) w.data[j * w.cols + turnCol] *= -1;
+    }
     // GRU 가중치는 [reset; update; candidate] 세 덩어리를 따로 보여 준다
     if (this.W["gru.weight_ih"]) for (const part of ["ih", "hh"]) {   // without h에는 GRU가 없음
       const w = this.W[`gru.weight_${part}`], b = this.W[`gru.bias_${part}`], D = w.rows / 3;

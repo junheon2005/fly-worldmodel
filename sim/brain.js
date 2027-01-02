@@ -34,6 +34,9 @@ export class FlyBrain {
     for (const name of Object.keys(meta.arrays)) this[name] = view(name);
     this.nIn = this.in_neurons.length;
     this.nRead = this.readout_neurons.length;
+    // 회전 출력의 부호: 학습은 +왼쪽, 브라우저는 −왼쪽 · +오른쪽 (../actions.js). tanh는 홀함수라 읽기 가중치 · 편향의 회전 줄만 뒤집으면 같은 행동
+    for (let k = 0; k < this.nRead; k++) this.readout_w[this.nRead + k] *= -1;
+    this.readout_b[1] *= -1;
 
     this.v = new Float32Array(this.n);           // 막전위
     this.adapted = new Float32Array(this.obsDim); // 냄새 적응 기준값
@@ -54,6 +57,13 @@ export class FlyBrain {
     this.v.fill(0);
     this.adapted.fill(0);
     this.rate.fill(0);
+  }
+
+  // 가중치는 함께 쓰고 상태만 따로 가진 뇌 (튜토리얼의 예시 게임)
+  fork() {
+    const b = Object.assign(Object.create(FlyBrain.prototype), this, { gfJump: false, clamp: new Float32Array(this.n).fill(NaN) });
+    for (const k of ["v", "adapted", "rate", "ext", "sensed", "out"]) b[k] = new Float32Array(this[k].length);
+    return b;
   }
 
   // 상태 저장/복원 (상상 롤아웃용)

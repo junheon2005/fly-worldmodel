@@ -44,6 +44,18 @@ header {
   flex-wrap: wrap;
   gap: 8px;
 }
+/* 로딩 화면 (app.html #boot, 사용자 2027-01-02 "loading될때 이 창 뜨는데 이거 바꿀수 없나"): 준비되기 전의 칸들이 비치지 않게 모두 가리고 제목 · 진행 막대만.
+   자리는 그대로 차지하게 visibility로 가림 (그림 · 풍선의 자리를 미리 잴 수 있게) */
+#boot { position: fixed; inset: 0; z-index: 100; background: var(--panel); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
+  opacity: 0; visibility: hidden; pointer-events: none; transition: opacity .35s ease, visibility 0s .35s; }
+body.boot > #boot { opacity: 1; visibility: visible; pointer-events: auto; transition: none; }
+body.boot > :not(#boot) { visibility: hidden !important; }
+#boot > * { transition: opacity .1s ease; }
+body:not(.boot) > #boot > * { opacity: 0; }   /* 글자 · 막대가 먼저 사라지고 흰 바탕이 걷힘 (밑의 풍선과 겹쳐 보이지 않게) */
+#boot b { font-size: 20px; }
+#boot span { color: var(--muted); min-height: 1.4em; }
+.boot-bar { width: 220px; height: 3px; border-radius: 2px; background: #eceef2; overflow: hidden; }
+.boot-bar > i { display: block; width: 4%; height: 100%; background: var(--real); transition: width .5s ease; }
 /* app.html 머리줄: 흰 바탕, 아래 칸과 같은 2 : 1 두 구역(사이 1px 줄). 왼쪽 = 그림 · 상세 칸용, 오른쪽 = 게임용 */
 header.split { display: grid; grid-template-columns: 2fr 1fr; gap: 1px; padding: 0; background: var(--line); flex-wrap: nowrap; align-items: stretch; }
 header.split .hz { background: var(--panel); display: flex; align-items: center; gap: 14px; padding: 8px 16px; min-width: 0; }
@@ -299,8 +311,9 @@ svg.qf-link .qf-port { pointer-events: auto; cursor: help; }
 .qflow .qf-hl > rect:first-child { transition: opacity .3s; }
 .qflow .qf-hl-cell { transition: opacity .25s; }
 .qflow svg.qf-still .qf-band, .qflow svg.qf-still .qf-hl, .qflow svg.qf-still .qf-hl > rect { transition: none; }
-.qflow .qf-cells rect:hover { stroke: var(--real); stroke-width: 1; }
-.qflow .qf-cells rect.qf-hit:hover { stroke: none; }   /* 칸 사이 틈을 받는 보이지 않는 판 (qflow.js buildWM) */
+/*   튜토리얼 동안에는 누를 수 있는 부분의 칸만 (툴팁도 안 뜨므로: qflow.js tipOn) */
+.qflow:not(.qf-tut) .qf-cells rect:hover, .qflow.qf-tut .tut-can.qf-cells rect:hover, .qflow.qf-tut .tut-can .qf-cells rect:hover, .qflow.qf-tut.tut-any svg:not(.qf-noclick) .qf-cells rect:hover { stroke: var(--real); stroke-width: 1; }
+.qflow .qf-cells rect.qf-hit:hover { stroke: none !important; }   /* 칸 사이 틈을 받는 보이지 않는 판 (qflow.js buildWM) */
 /* DQN: Q 칸에 마우스를 올렸을 때 가중치 선과, 그 줄 말고 다른 줄을 흐리게 하는 옅은 흰색 (qflow.js weightLines) */
 .qflow .qf-wl { opacity: 0; transition: opacity .18s; }
 .qflow g.qf-wl.on { opacity: 1; }
@@ -308,6 +321,7 @@ svg.qf-link .qf-port { pointer-events: auto; cursor: help; }
 /* 눌러서 계산 보기 (qflow.js focusOn): 부분(data-part)을 누르면 가운데 그림(.qf-stage)이 왼쪽 끝을 축으로 가로로 찌그러지고,
    그 안의 글자 · 게임으로 나가는 띠는 사라지며, 그 계산과 이어진 부분만 또렷하게 남는다. 닫으면 펴진 뒤 글자 · 띠가 돌아옴 */
 .qflow [data-part] { cursor: pointer; transition: opacity .3s; }
+.qflow svg.qf-noclick [data-part] { cursor: default !important; }   /* Q-learning: 누르는 계산 칸을 꺼 둠 (qflow.js QL_PANEL) */
 .qflow > svg, .qflow .qf-stage { transition: transform .56s cubic-bezier(.3, .7, .2, 1); }   /* svg: 왼쪽 빈 자리로 옮김 (qflow.js placeFocus) */
 .qflow .qf-stage [stroke] { vector-effect: non-scaling-stroke; }   /* 찌그러져도 세로 테두리가 가늘어지지 않게 */
 .qflow .qf-stage text, .qflow .qf-tail { transition: opacity .25s .36s; }
@@ -376,6 +390,21 @@ svg.qf-link.qf-off .qf-port { pointer-events: none; }
 .qflow [data-tut], svg.qf-link [data-tut] { transition: opacity .5s ease; }
 .qflow .tut-hide, svg.qf-link .tut-hide { opacity: 0 !important; pointer-events: none !important; }
 .qflow .tut-fade, svg.qf-link .tut-fade { opacity: .2; }
+/*   게임 아래 키보드 모형 (qflow.js setPort): 행동이 정해지면 그 키가 값의 크기만큼 눌리고 진해짐. 값이 없으면 (DreamerV3) 이름만 */
+svg.qf-link .qf-port text { font-variant-numeric: tabular-nums; }
+svg.qf-link .qf-kb { fill: #e6e8ee; }
+svg.qf-link .qf-pt { fill: var(--muted); }
+svg.qf-link .qf-pval, svg.qf-link .qf-key text { fill: var(--text); }
+svg.qf-link .qf-key path { fill: none; stroke: var(--text); stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+svg.qf-link .qf-key > rect { transition: fill .2s ease-out; }
+svg.qf-link .qf-key .qf-glow > rect { transition: fill .2s ease-out, stroke .2s ease-out; transition-duration: inherit; }
+/*   행동이 정해지면 그 길이 함께 켜짐 (qflow.js paintAct · glow가 걸리는 시간을 정함: 켜질 때 바로, 꺼질 때 천천히) */
+.qf-glow { transition: fill .2s ease-out, stroke .2s ease-out, transform .2s ease-out; }
+.qf-abar { transition: x .09s linear, width .09s linear; }
+.qf-abar.idle { opacity: .35; }
+svg.qf-link.qf-demo :is(.qf-glow, .qf-key > rect, .qf-key .qf-glow > rect) { transition: none; }
+/*   튜토리얼 동안 게임은 늘 멈춤 (tutorial.js): 재생기 단추를 숨김 */
+body.tut-on .player, body.tut-wait .player { visibility: hidden; }
 .qflow.qf-tut [data-part] { cursor: default; }
 /*   첫 단계: 게임 칸도 비움 (제목 · 게임 화면이 다음 단계에서 나타남) */
 .explorer > .panel.game > .panel-head, .explorer > .panel.game > #game { transition: opacity .5s ease; }
@@ -404,6 +433,50 @@ header .tut-fade:hover { opacity: 1; transition-duration: .15s; }
 .tut-pop .tut-b p { margin: 0 0 6px; }
 .tut-pop .tut-b ul { margin: 0 0 6px; padding-left: 17px; }
 .tut-pop .tut-b li { margin: 0 0 3px; }
+.tut-pop { word-break: keep-all; overflow-wrap: break-word; }
+/*   모델을 자세히 설명하는 단계 (tutorial.js QL_MODEL): 조금 넓게, 핵심 질문 · 번호 붙인 부분 · 식 · 식에 넣은 지금 값 */
+.tut-pop.wide { width: 360px; }
+.tut-pop .tut-b b { font-weight: 650; color: var(--text); }
+.tut-pop .tut-ask { margin: 8px 0 9px; font-style: italic; font-weight: 600; color: var(--text); }
+.tut-pop .tut-b .tut-parts { list-style: none; counter-reset: p; margin: 0; padding: 0; }
+.tut-pop .tut-b .tut-parts li { position: relative; margin: 0 0 7px; padding-left: 28px; counter-increment: p; }
+.tut-pop .tut-parts li::before { content: counter(p); position: absolute; left: 0; top: 0; width: 19px; height: 19px; border-radius: 50%; background: var(--real); color: #fff; font-size: 11px; font-weight: 700; line-height: 19px; text-align: center; }
+.tut-nb { white-space: nowrap; }
+.tut-eq { margin: 2px 0 9px; padding: 9px 10px 8px; border-radius: 7px; background: var(--well); color: var(--text); text-align: center; }
+.tut-eq [data-tex] { display: inline-block; white-space: nowrap; }
+.tut-eq .katex { font-size: 1.1em; }
+.tut-now { margin-top: 5px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.tut-pop .tut-rules { gap: 9px 10px; }
+.tut-pop .tut-rules .tut-now { margin-top: 0; }
+.tut-pop .tut-rules .katex { font-size: 1.04em; color: var(--text); }
+/*   행동 값의 뜻: 값 | 파리의 움직임 */
+.tut-pop .tut-vals { display: grid; grid-template-columns: max-content 1fr; gap: 3px 10px; margin: 0 0 8px; padding: 7px 10px; border-radius: 7px; background: var(--well); }
+.tut-pop .tut-vals dt { font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; color: var(--text); }
+.tut-pop .tut-vals dd { margin: 0; }
+/*   행동 값의 눈금 (tutorial.js dial): 값은 −1과 +1 사이에서 이어짐 */
+.tut-pop .tut-dial { --c: var(--action); margin: 0 0 8px; padding: 8px 14px 7px; border-radius: 7px; background: var(--well); font-variant-numeric: tabular-nums; }
+.tut-pop .tut-dial[data-k="2"] { --c: var(--jump); }
+.tut-pop .tut-val { display: flex; gap: 9px; color: var(--text); }
+.tut-pop .tut-val b { width: 38px; font-weight: 700; }
+.tut-pop .tut-track { position: relative; height: 6px; margin: 8px 0 7px; border-radius: 3px; background: #dce0e8; }
+.tut-pop .tut-track i { position: absolute; top: 0; height: 100%; }
+.tut-pop .tut-track .fill { background: var(--c); opacity: .55; }
+.tut-pop .tut-track .zone { right: 0; border-radius: 0 3px 3px 0; background: var(--c); opacity: .35; }
+.tut-pop .tut-track .dot { top: -4px; left: 50%; width: 14px; height: 14px; margin-left: -7px; border-radius: 50%; background: var(--c); border: 2px solid #fff; box-shadow: 0 1px 3px rgba(27, 30, 38, .3); }
+.tut-pop .tut-marks { position: relative; height: 31px; font-size: 11.5px; line-height: 15px; color: var(--muted); }
+.tut-pop .tut-marks span { position: absolute; transform: translateX(-50%); text-align: center; white-space: nowrap; }
+.tut-pop .tut-marks .l { transform: translateX(-7px); text-align: left; }
+.tut-pop .tut-marks .r { transform: translateX(calc(-100% + 7px)); text-align: right; }
+.tut-pop .tut-marks b { display: block; font-weight: 600; color: var(--text); }
+/*   움직이는 동안 (tutorial.js cue): 지금 일어나는 일의 줄 · 값만 또렷하고 나머지는 회색 */
+.tut-pop [data-cue] { transition: color .15s; }
+.tut-pop .tut-live [data-cue]:not(.now) { color: #a9afba; }
+.tut-pop .tut-live span.now, .tut-pop .tut-live dd.now { color: var(--text); font-weight: 600; }
+.tut-pop .tut-learn { font-size: 12px; font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; }
+.arch-steps button.tut-sweep:not(.on)::before { background: #d9dde5; }
+.arch-steps button.tut-sweep { color: var(--text); }
+.arch-steps button.on.tut-sweep { color: #fff; }
+.tut-pop kbd { font: inherit; font-size: 11.5px; padding: 0 5px; border: 1px solid #cfd4dc; border-bottom-width: 2px; border-radius: 4px; background: #fff; }
 #level.tut-pick { background-color: var(--tut-mark); border-color: #e2cd5a; }
 .tut-pop .tut-nav { display: flex; align-items: center; gap: 6px; margin-top: 10px; }
 .tut-pop .tut-nav .sp { flex: 1; }
@@ -416,7 +489,7 @@ header .tut-fade:hover { opacity: 1; transition-duration: .15s; }
 .tut-pop .tut-arrow:disabled { visibility: hidden; }
 .tut-pop .tut-next { background: var(--real); border-color: var(--real); color: #fff; }
 .tut-pop .tut-next:hover:not(:disabled) { background: #3a3f4b; }
-.tut-pop .tut-next.label { flex-direction: row-reverse; padding: 0 10px 0 14px; }
+.tut-pop .tut-next.label { flex-direction: row-reverse; padding: 0 10px 0 14px; white-space: nowrap; }
 /*   Driver.js 방식 (app.html?tour=driver): 풍선 모양을 직접 만든 풍선과 맞춤. 대리 요소(.tut-proxy)는 보이지 않고 마우스도 통과 */
 .tut-proxy { position: absolute; pointer-events: none; }
 .driver-active .tut-proxy.driver-active-element { pointer-events: none !important; }
@@ -441,15 +514,13 @@ header .tut-fade:hover { opacity: 1; transition-duration: .15s; }
   background: var(--well); font-size: 12px; line-height: 1.45; color: #4a505b; }
 .tut-click svg { flex: none; width: 13px; height: 13px; margin-top: 2px; fill: currentColor; }
 .tut-click b { font-weight: 650; color: var(--text); background: var(--tut-mark); border-radius: 3px; padding: 0 3px; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
-/*   누를 수 있는 곳 노란 표시 (사용자 2026-12-24, Transformer Explainer처럼): 글자 뒤 형광펜 + 돋보기 (qflow.js tutMark · explorer.js tutHintWM).
+/*   누를 수 있는 곳 노란 표시 (사용자 2026-12-24, Transformer Explainer처럼): 글자 뒤 형광펜 (qflow.js tutMark · explorer.js tutHintWM).
      옅은 레몬색 = 튜토리얼에서 "여기를 눌러 보세요"만 뜻함 (CO₂의 진한 노랑과 구분). 풍선의 "Click →" 이름도 같은 색 */
 :root { --tut-mark: #fff3a1; }
 .tut-mark { fill: var(--tut-mark); stroke: none !important; animation: tut-mark-in .35s ease both; }
 .tut-under { pointer-events: none; animation: tut-mark-in .4s ease both; }   /* 띠의 노란 바탕 (qflow.js bandMark) */
 .tut-under .tut-paint { fill: var(--tut-mark); stroke: var(--tut-mark); stroke-width: 6; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
 .tut-under .tut-inner { fill: #fff; stroke: none; }
-.tut-mag { fill: none; stroke: #3c424c; stroke-linecap: round; animation: tut-mark-in .35s ease both; }
-.tut-mag circle { stroke-width: 1.4; }
 @keyframes tut-mark-in { from { opacity: 0; } }
 .qflow.qf-tut .tut-can[data-part], .qflow.qf-tut .tut-can [data-part], .qflow.qf-tut.tut-any [data-part] { cursor: pointer; }
 /*   계산 칸 안에서 누를 수 있는 것도 투어 동안 노랗게 (사용자 2026-12-24 "저 설명 안에서도 어떤 것들을 클릭할수 있는지"):
@@ -465,8 +536,6 @@ body.tut-on .explorer .left:not(.qlmode) .xd-tex { padding-bottom: 4px; }
 body.tut-on .explorer .left:not(.qlmode) .xd-tex .katex, .xd-tex.tut-mark-el .katex { background: var(--tut-mark); box-shadow: 0 0 0 3px var(--tut-mark); border-radius: 3px; }
 .xd-tex.tut-mark-el { padding-bottom: 4px; }
 .tut-pop mark.tut-y, .driver-popover mark.tut-y { background: var(--tut-mark); color: inherit; border-radius: 3px; padding: 0 3px; }
-body.tut-on .explorer .left:not(.qlmode) .xd-tex::after, .xd-tex.tut-mark-el::after { content: ""; display: inline-block; width: 12px; height: 12px; margin-left: 9px; vertical-align: -1px;
-  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 11 11' fill='none' stroke='%233c424c' stroke-linecap='round'%3E%3Ccircle cx='4.3' cy='4.3' r='3.6' stroke-width='1.4'/%3E%3Cpath d='M7 7L10 10' stroke-width='1.7'/%3E%3Cpath d='M2.6 4.3H6M4.3 2.6V6' stroke-width='1.1'/%3E%3C/svg%3E") no-repeat center / contain; }
 /*   월드모델 구조 (explorer.js applyTut): 아직 안 나온 칸 · 길 · 틀(띠 · 이름 · 상세 칸)은 숨김 */
 .explorer .left.tut-wm #flow-svg > g, .explorer .left.tut-wm #flow-svg > text, .explorer .left.tut-wm .bands > *,
 .explorer .left.tut-wm > .half { transition: opacity .45s ease; }
@@ -474,7 +543,7 @@ body.tut-on .explorer .left:not(.qlmode) .xd-tex::after, .xd-tex.tut-mark-el::af
 @media (prefers-reduced-motion: reduce) {
   .tut-pop, .tut-pop.on, .qflow [data-tut], svg.qf-link [data-tut], .explorer .left.tut-wm #flow-svg > g, .explorer .left.tut-wm #flow-svg > text,
   .explorer .left.tut-wm .bands > *, .explorer .left.tut-wm > .half { transition: none; }
-  .tut-mark, .tut-mag, .tut-under { animation: none; }
+  .tut-mark, .tut-under { animation: none; }
   header h1, #arch, #legend-btn, #tut-btn, #status, .player, #mode, #level, .explorer > .panel.game > .panel-head, .explorer > .panel.game > #game { transition: none; }
 }
 

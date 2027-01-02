@@ -21,6 +21,8 @@
 //   뇌는 실제 감각 o_t를 게임 화면에서 따로 받고(오른쪽에서 들어옴), 행동 a_t는 게임 화면 왼쪽의 세 입력으로 나간다.
 import { PAL, rgb, shade } from "./palette.js";
 import { fScale } from "./compute_view.js";
+import { pieces, mathHTML, SUB_DY, SUP_DY } from "./mathtext.js";
+import { A_NAME, A_SCALE, signed, actionWord } from "./actions.js";
 
 // ---------- Q-learning 규칙 (baselines/qlearning.py와 같은 문턱값) ----------
 // d_t 먹이 방향 (좌우 차이 ±0.02 밖이면 그쪽), l_t 먹이 세기 (최댓값 > 0.3), c_t CO₂ (최댓값 < 0.2면 없음, 아니면 센 쪽),
@@ -70,9 +72,16 @@ const TAB = { y: VEC.y + VEC.h + 10, rows: 18 };                         // 칸 
 //   두 틀 구조는 자리만 다름 (WA. 사용자 2026-12-27 "qlearning은 원래거 그대로 놔두고 다른것들을 바꿔 위치는 조금 달라도 괜찮아")
 const ACT = { y: 596, h: 56, qw: 12, qp: 13, gap: 30, eps: 50, gap2: 34, aw: 16, ah: 12, ap: 14, w0: 1.4, rib: 0.62 };
 const A_COL = [PAL.action, PAL.action, PAL.jump];
-const A_NAME = ["forward", "turn", "jump"];
-const A_NOTE = ["forward speed 0, 0.5 or 1", "turn −1, 0 or +1 (+ = left)", "jump: no or yes"];
-const PORT = { h: 22, gap: 10, below: 8 };                               // 게임 화면 아래 세 입력 (화면 px)
+// 게임 화면 아래의 키보드 모형 (화면 px. 사용자 2027-01-02 "키보드 모형같은걸 만들어서 action이 결정됐을때 그 키를 누르는 느낌으로"):
+//   h = 판 높이, below = 게임 화면과의 사이, pad = 판 안쪽 여백, lab = 이름 · 값 글자의 아랫선, ky = 키 윗변, kh = 키 높이 (옆면 side 포함), down = 끝까지 눌렸을 때 내려가는 길이,
+//   kw = 키 너비 (판 안쪽 너비의 비율), in · out = 두 키 사이 · 묶음 사이, min = 판의 가장 좁은 너비, fork = 줄이 두 키로 갈라지는 높이
+//   큰 화면에서는 그림이 커진 만큼 (kbScale) 모두 함께 커짐
+const PORT = { h: 57, below: 8, pad: 9, lab: 15.5, ky: 22, kh: 29, side: 4, down: 3.2, kw: 0.122, in: 5, out: 20, min: 330, fork: 34 };
+// 묶음마다 키 [모양, 값의 부호]: 전진 ↑ + · ↓ −, 회전 ← − · → +, 점프 Space (0.5보다 크면)
+//   ↑ ↓ ← →를 한 줄로: 진짜 키보드처럼 ↓ 양옆에 ← →를 두면 회전 줄이 전진 줄과 엇갈림
+const KEYS = [[["up", 1], ["down", -1]], [["left", -1], ["right", 1]], [["space", 1]]];
+const kbScale = (s) => Math.max(1, Math.min(1.6, s / 1.12));
+const ARROW = { up: 0, right: 90, down: 180, left: 270 };
 // ---------- 눌러서 계산 보기 (사용자: 선이나 구조를 누르면 그림이 왼쪽으로 스르르 찌그러지고 관련 연산이 가운데쯤 나타남) ----------
 // 그림의 부분(data-part)을 누르면 그림 전체가 왼쪽 빈 자리로 옮겨 가고(svg가 칸보다 납작해 양옆이 빈 경우), 가운데 그림(qf-stage)이
 // 왼쪽 끝을 축으로 가로로 s배 찌그러지며, 비운 오른쪽에 그 부분의 계산 화면이 뜬다 (explorer.js의 상세 칸 .half.wm: 단계 구조도 · 식 · 행렬 연산을 한꺼번에).
@@ -84,6 +93,11 @@ const CLICK = {
   ql: { card: ["qobs", 0], in: ["qobs", 0], fb: ["qdisc", 0], chip: ["qdisc", 0], cv: ["qdisc", 1], xi: ["qdisc", 1], tab: ["qtab", 0], q: ["act", 0], qe: ["act", 0], ea: ["act", 0] },
   dqn: { card: ["qobs", 0], in: ["qobs", 0], w1: ["qenc", 0], l1: ["qenc", 0], w2: ["qenc", 1], l2: ["qenc", 1], w3: ["qhead", 0], head: ["qhead", 0], q: ["act", 0], qe: ["act", 0], ea: ["act", 0] },
 };
+// Q-learning은 부분을 눌러도 계산 화면을 열지 않음 (사용자 2027-01-01 "qlearning 에서 모델 클릭하면 뜨는 설명하는 칸 일단 없애봐"). true로 바꾸면 다시 켜짐.
+//   튜토리얼에서도 같음: 눌러도 안 뜨므로 그림에 노란 표시도 없음 (사용자 2027-01-02 "모델은 이제 클릭해도 안뜨니까 모델에서는 노란색 그냥 없애자")
+const QL_PANEL = false;
+const noClick = () => R.mode === "ql" && !QL_PANEL;
+const clickOf = (part) => (noClick() ? null : CLICK[R.mode][part]);
 // 계산 → 또렷하게 남길 부분 (그 계산의 입력 · 띠 · 출력). 나머지는 흐리게 (누른 부분은 늘 또렷)
 const LIT = {
   "qobs:0": ["card", "in"], "qdisc:0": ["in", "fb", "chip"], "qdisc:1": ["chip", "cv", "xi"], "qtab:0": ["xi", "tab", "q"], "qtab:1": ["tab"], "act:0": ["q", "qe", "ea"],
@@ -126,12 +140,55 @@ WA.yc = BR.dy + BR.h / 2;
 WA.y = (i) => WA.yc - WA.h / 2 + (i - 1) * WA.p;
 // 행동이 나오는 부분의 그림 (여섯 구조가 같이 씀). (x0, yc)에서 가는 세 띠(w0, 1만큼씩 띄워 쌓임)가 펼쳐지며 굵어져 a_t 칸 하나하나의 높이로 칸 왼쪽 변에 꼭 맞게. 색 = 그 행동의 색
 //   flat = 흰 바탕 위 0.45와 같은 색이지만 불투명: 두 틀 구조에서 틀 테두리가 띠에 비치지 않게
-const flat = (c) => rgb(c.map((v) => Math.round(v * 0.45 + 255 * 0.55)));
+const flat = (c, a = 0.45) => rgb(c.map((v) => Math.round(v * a + 255 * (1 - a))));
 function actFan(g, x0, yc, x1, yTop, col) {
   const hw = ACT.w0 / 2;
-  for (let i = 0; i < 3; i++) { const c = yc + (i - 1) * (ACT.w0 + 1); el("path", { d: hband(x0, c - hw, c + hw, x1, yTop(i), yTop(i) + ACT.ah), fill: col(A_COL[i]) }, g); }
+  return A_COL.map((k, i) => { const c = yc + (i - 1) * (ACT.w0 + 1); return el("path", { class: "qf-glow", d: hband(x0, c - hw, c + hw, x1, yTop(i), yTop(i) + ACT.ah), fill: col(k) }, g); });
 }
-const actCells = (g, x, yTop) => A_COL.map((c, i) => el("rect", { x, y: yTop(i), width: ACT.aw, height: ACT.ah, rx: 1.5, fill: BLANK, stroke: rgb(c, 0.7), "stroke-width": 1, "data-a": i }, g));
+// a_t 칸: 게임 입력 키와 같은 눈금 (가운데 0에서 +는 오른쪽, −는 왼쪽으로 차는 막대)
+const actCells = (g, x, yTop) => A_COL.map((c, i) => {
+  const e = el("rect", { x, y: yTop(i), width: ACT.aw, height: ACT.ah, rx: 1.5, fill: BLANK, stroke: rgb(c, 0.7), "stroke-width": 1, "data-a": i }, g), m = x + ACT.aw / 2;
+  const bar = el("rect", { class: "qf-abar", x: m, y: yTop(i) + 0.9, width: 0, height: ACT.ah - 1.8, fill: rgb(c), "pointer-events": "none" }, g);
+  const zero = el("path", { d: `M${m},${yTop(i) + 0.5}V${yTop(i) + ACT.ah - 0.5}`, stroke: rgb(c, 0.55), "stroke-width": 0.7, "pointer-events": "none", visibility: "hidden" }, g);
+  return { e, bar, zero, m };
+});
+// 행동이 정해지는 모습 (사용자 2027-01-02 "action설정되는게 저 네모에만 표시되는게 아쉬워 직관적으로 action이 설정되는게 잘 드러났으면"):
+//   갈라지는 띠 → a_t 칸 → 게임으로 가는 띠 → 게임 입력 키가 한 길로 함께 켜진다. 길의 진하기 = 이번 스텝에 그 행동이 하는 일의 크기 (방향은 칸 · 키의 막대가 보임).
+//   하는 일: 전진 · 회전은 |값|, 점프는 뛰는지 (0.5보다 큰지). 값이 없으면 (DreamerV3) 모두 none
+const does = (i, v) => (i === 2 ? +(v > 0.5) : Math.min(1, Math.abs(v || 0)));
+const TONE = { none: 0.45, lo: 0.15, hi: 0.88 };
+//   부호가 sign인 키가 눌리는 깊이 0 ~ 1 (값이 클수록 깊게: 연속 값)
+const press = (i, sign, v) => (v == null || (i < 2 && v * sign <= 0) ? 0 : does(i, v));
+const tone = (a, i) => (a ? TONE.lo + (TONE.hi - TONE.lo) * does(i, a[i]) : TONE.none);
+//   켜질 때는 바로, 꺼질 때는 천천히 (한 스텝뿐인 점프도 눈에 남게). v = 세기 (클수록 켜짐)
+function glow(e, i, v, set) {
+  if (e._g === v) return;
+  e.style.transitionDuration = v > (e._g ?? 0) ? "0ms" : i === 2 ? "900ms" : "280ms";
+  e._g = v;
+  set(v);
+}
+//   a = 이번 스텝의 행동 a_t, prev = a_{t−1} (두 틀 구조에서 월드모델로 올라가는 길)
+function paintAct(a, prev) {
+  R.act = a ?? null;
+  const wm = framed(), fan = wm ? R.fanW : R.fanQ, cells = wm ? R.wf.a : R.qa;
+  for (let i = 0; i < 3; i++) {
+    const s = tone(a, i), c = cells[i], v = a ? Math.max(-1, Math.min(1, a[i] || 0)) : 0, w = Math.abs(v) * (ACT.aw / 2 - 0.9);
+    glow(R.ribs[i], i, s, (o) => R.ribs[i].setAttribute("stroke", flat(A_COL[i], o)));
+    for (const b of R.forks[i]) {   // 두 키로 갈라진 가지: 눌리는 키 쪽만 켜짐 (켜진 것이 위에)
+      const on = press(i, b.sign, a?.[i]);
+      glow(b.e, i, a ? TONE.lo + (TONE.hi - TONE.lo) * on : TONE.none, (o) => b.e.setAttribute("stroke", flat(A_COL[i], o)));
+      if (on > 0 && b.e.nextSibling) b.e.parentNode.append(b.e);
+    }
+    glow(fan[i], i, s, (o) => fan[i].setAttribute("fill", wm ? flat(A_COL[i], o) : rgb(A_COL[i], o)));
+    c.bar.setAttribute("x", (v < 0 ? c.m - w : c.m).toFixed(2));
+    c.bar.setAttribute("width", w.toFixed(2));
+    c.bar.classList.toggle("idle", i === 2 && !does(2, v));
+    c.zero.setAttribute("visibility", a ? "visible" : "hidden");
+    setFill(c.e, a ? "#fff" : BLANK);
+  }
+  for (const L of R.lanes) glow(L.path, L.i, tone(prev, L.i), (o) => { L.path.setAttribute("fill", flat(A_COL[L.i], o)); L.stub?.setAttribute("fill", flat(A_COL[L.i], o)); });
+  paintPorts();
+}
 // ---------- 같은 두 틀을 쓰는 다른 구조 (사용자 2026-12-26 "다른 모델들도 지금 느낌으로") ----------
 // "wm" fly-worldmodel · "noh" h_t 없는 월드모델 · "noz" z_t 없는 월드모델 · "dv3" DreamerV3. 틀 · 뇌 · a_t · 게임과 오가는 띠의 자리는 모두 같다 (buildWM)
 export const FRAMED = ["wm", "noh", "noz", "dv3"];
@@ -183,17 +240,14 @@ function el(tag, attrs, parent) {
   parent?.appendChild(e);
   return e;
 }
-// "ξ_t", "Q(ξ_t, ·)", "ξ_{t+1}" 같은 아래첨자와 "x^Q_1" 같은 위첨자를 tspan으로
+// "ξ_t", "Q(ξ_t, ·)", "ξ_{t+1}" 같은 아래첨자와 "x^Q_1" 같은 위첨자를 tspan으로, 수학 기호는 이탤릭으로 (mathtext.js)
 function setSub(t, s) {
   t.textContent = "";
-  for (const part of String(s).split(/([_^]\{[^}]*\}|[_^].)/)) {
-    if (!part) continue;
-    const ts = el("tspan", {}, t);
-    if ((part[0] === "_" || part[0] === "^") && part.length > 1) {
-      ts.setAttribute("baseline-shift", part[0] === "_" ? "sub" : "super");
-      ts.setAttribute("font-size", "72%");
-      ts.textContent = part[1] === "{" ? part.slice(2, -1) : part.slice(1);
-    } else ts.textContent = part;
+  const size = +t.getAttribute("font-size") || 12;
+  for (const p of pieces(s)) {
+    const ts = el("tspan", p.it ? { "font-style": "italic" } : {}, t);
+    if (p.mode !== "base") { ts.setAttribute("baseline-shift", f1(p.mode === "sub" ? -SUB_DY * size : SUP_DY * size)); ts.setAttribute("font-size", "72%"); }
+    ts.textContent = p.t;
   }
   return t;
 }
@@ -203,6 +257,7 @@ function text(parent, x, y, s, o = {}) {
 }
 const sub = (s) => String(s).replace(/_\{([^}]*)\}/g, "<sub>$1</sub>").replace(/_(.)/g, "<sub>$1</sub>").replace(/\^(.)/g, "<sup>$1</sup>");
 const f1 = (v) => v.toFixed(1);
+const put = (e, attrs) => { for (const k in attrs) e.setAttribute(k, typeof attrs[k] === "number" ? +attrs[k].toFixed(3) : attrs[k]); };
 // 띠: 위 [a0, a1] (높이 ya) → 아래 [b0, b1] (높이 yb), 양옆은 부드러운 S자
 function band(a0, a1, ya, b0, b1, yb) {
   const m = (ya + yb) / 2;
@@ -241,12 +296,15 @@ function showTip(e, html, under) {
   tipEl.style.top = `${Math.max(4, y)}px`;
 }
 function hideTip() { if (tipEl) tipEl.hidden = true; }
-const tipHTML = (name, dim, note) => `<div><b>${name}</b>${dim ? ` <span class="dm">(${dim})</span>` : ""}</div>${note ? `<div class="d">${note}</div>` : ""}`;
+const tipHTML = (name, dim, note) => `<div><b>${mathHTML(name)}</b>${dim ? ` <span class="dm">(${dim})</span>` : ""}</div>${note ? `<div class="d">${mathHTML(note)}</div>` : ""}`;
+// 행동 한 칸의 풍선 (a_t 칸 · 게임 입력, 모든 구조가 같은 글): 지금 값 → 파리가 하는 일, 그 아래 값의 뜻 (actions.js). i = 0 전진 · 1 회전 · 2 점프
+const actTip = (i, v, name = `a<sub>t</sub>[${i}] · ${A_NAME[i]}`, more = "") => tipHTML(`${name}${v == null ? "" : ` = ${signed(v)}`}`, "", `${v == null ? "" : `this step the fly ${actionWord(i, v)}<br>`}${A_SCALE[i]}${more}`);
 // html: 글 또는 (마우스가 올라간 요소 → 글) 함수. 함수면 움직일 때마다 다시 만든다 (값이 바뀌는 칸)
+//   튜토리얼 동안에는 뜨지 않음: 설명은 튜토리얼 풍선 하나만 (사용자 2027-01-02 "튜토리얼 상태에서 마우스 올렸을때 저 툴팁같은거 안뜨도록"). 글 함수는 그대로 부름 (DQN의 가중치 선은 튜토리얼에서도 보임)
 function tipOn(node, html, under) {
   const get = (e) => (typeof html === "function" ? html(e.target) : html);
   // 칸 사이 틈(.qf-hit)에서는 보이던 풍선을 그대로 (칸을 지날 때 깜빡이지 않게)
-  const on = (e) => { if (e.target.classList?.contains("qf-hit")) return; const h = get(e); if (h) showTip(e, h, under?.()); else hideTip(); };
+  const on = (e) => { if (e.target.classList?.contains("qf-hit")) return; const h = get(e); if (h && !R?.tut) showTip(e, h, under?.()); else hideTip(); };
   node.addEventListener("mouseover", on);
   node.addEventListener("mousemove", on);
   node.addEventListener("mouseleave", hideTip);
@@ -279,6 +337,7 @@ function setMode(m) {
   const wm = framed();
   R.svg.classList.toggle("qf-dqn", R.mode === "dqn");
   R.svg.classList.toggle("qf-wm", wm);
+  R.svg.classList.toggle("qf-noclick", noClick());
   R.svg.classList.toggle("qf-dv3", R.mode === "dv3");   // Sensory input 카드 속 · 36가닥 · input 칸 → 화면 그림 x_t
   // Q-learning / DQN(wm = false): only parts outside the framed picture (the card's x_t); the rest fades out whole with it
   for (const g of R.svg.querySelectorAll(".qf-m")) if (wm || !g.closest(".qf-only-wm")) g.classList.toggle("qf-away", !g.dataset.ms.split(" ").includes(R.mode));
@@ -405,49 +464,87 @@ function placeFocus() {
 export function tutQFlow(st) {
   if (!R) return;
   R.tut = !!st;
+  R.tutOut = !!st?.show.includes("out");
+  if (!st) R.demo = R.demoAll = null;
+  R.link.classList.toggle("qf-demo", !!st);   // 시범은 값이 끊김 없이 바뀌므로 움직임을 덧붙이지 않음
+  paintPorts();
   host.classList.toggle("qf-tut", !!st);
   if (st) stopMorph(); else stopGrow();
   if (st && R.focus) unfocus();
   hideTip();
+  if (st && R.mode === "dv3") drawScreen();   // x_t: 게임이 멈춰 있으므로 이 단계의 게임 화면을 다시 읽음 (소개 단계의 빈 화면이 남지 않게)
   const all = [...R.svg.querySelectorAll("[data-tut]"), ...R.link.querySelectorAll("[data-tut]")];
   for (const e of all) { e.style.transitionDelay = ""; e._grow = 0; }
   // 숨김을 풀기 전에: 크기를 재면(getBBox) 그때까지 바뀐 것이 화면에 반영되므로, 늦게 나타날 것의 delay를 먼저 정한다
   if (st?.order && !still()) tutDraw(all.filter((e) => e.classList.contains("tut-hide") && st.show.includes(e.dataset.tut) && inMode(e)), st.order);
   for (const e of all) e.classList.toggle("tut-hide", !!st && !st.show.includes(e.dataset.tut));
 }
-// 지금 설명하는 묶음(keys)만 또렷하고 나머지 묶음은 흐리게 (null = 모두 또렷). "at" = a_t 세 칸과 이름만, "ports" = 게임 입력 세 칸만
-const lights = (e, keys) => keys.includes(e.dataset.tut) || (keys.includes("at") && e.dataset.tut === "act" && e.matches('.qf-cells, [data-part="act"]')) || (keys.includes("ports") && e.matches(".qf-port"));
+// 지금 설명하는 묶음(keys)만 또렷하고 나머지 묶음은 흐리게 (null = 모두 또렷). "at" = a_t 세 칸과 이름만, "port0 · 1 · 2" = 게임 입력 세 칸 (묶음 "ports") 가운데 하나
+const lights = (e, keys) => keys.includes(e.dataset.tut) || (keys.includes("at") && e.dataset.tut === "act" && e.matches('.qf-cells, [data-part="act"]')) || (!!e.dataset.port && keys.includes(`port${e.dataset.port}`)) || (e === R.kb && keys.some((k) => k.startsWith("port")));
 export function tutLight(keys) {
   if (!R) return;
   for (const e of [...R.svg.querySelectorAll("[data-tut]"), ...R.link.querySelectorAll("[data-tut]")]) e.classList.toggle("tut-fade", !!keys && !lights(e, keys));
 }
+// 행동 하나의 키 묶음에 값 v를 (null = 이름만): 부호에 맞는 키가 값의 크기만큼 깊이 눌리고 그 행동의 색으로 진해진다. 방향은 어느 키가 눌렸는지로 보임
+//   (사용자 2027-01-02 "그 키를 누르는 느낌으로". 전에는 가운데 0에서 좌우로 차는 막대)
+function setPort(k, v, show = signed) {
+  const p = R.ports[k], on = v != null;
+  p.val.textContent = on ? `\u2002${show(v)}` : "";
+  p.g.classList.toggle("live", on);
+  for (const key of p.keys) {
+    const s = press(k, key.sign, v);
+    glow(key.top, k, s, () => {
+      key.top.style.transform = `translateY(${(PORT.down * (R.ku ?? 1) * s).toFixed(2)}px)`;
+      key.face.setAttribute("fill", flat(A_COL[k], TONE.hi * s));
+      key.face.setAttribute("stroke", mix(KEY_EDGE, A_COL[k], Math.min(1, 2 * s)));
+      key.base.setAttribute("fill", mix(KEY_SIDE, A_COL[k].map((c) => c * 0.7), s));
+    });
+  }
+}
+const KEY_EDGE = [201, 206, 216], KEY_SIDE = [185, 191, 203];   // 눌리지 않은 키의 테두리 · 옆면
+const mix = (a, b, t) => rgb(a.map((v, j) => Math.round(v + (b[j] - v) * t)));
+// 키에 보일 값: 튜토리얼의 시범 (demo 하나 · demoAll 셋) > 이번 스텝의 행동 (튜토리얼에서는 게임으로 가는 띠가 나온 뒤부터) > 이름만
+function paintPorts() {
+  const { demo: d, demoAll: D } = R, a = R.tut && !R.tutOut ? null : R.act;
+  R.ports.forEach((_, k) => (D ? setPort(k, D[k], keyText) : d ? setPort(k, k === d[0] ? d[1] : null) : setPort(k, a ? a[k] : null)));
+}
+// 행동 시범 (sim/demo_scenes.js SWEEP)의 지금 값을 게임 입력 칸에. i = null이면 시범 끝
+const keyText = (v) => signed(v, Math.abs(v - Math.round(v)) < 0.05 ? 0 : 1);
+export function tutPort(i, v) {
+  if (!R) return;
+  R.demo = i == null ? null : [i, v];
+  paintPorts();
+}
+// 예시 게임: 이번 스텝의 행동 값을 세 칸 모두에 (null = 끝)
+export function tutPorts(a) {
+  if (!R) return;
+  R.demoAll = a;
+  R.demo = null;
+  paintPorts();
+}
+// Q-table이 배우는 동안의 모습 (sim/agents.js history): q = 72 × 18, NaN = 아직 만나지 않은 상태 (빈 칸). null = 다 배운 표
+export function tutLearn(q) {
+  const T = opts.agents?.ql?.net;
+  if (!R || !T) return;
+  const data = q ?? T.shown.data;
+  R.tab.forEach((e, j) => { const v = data[(j % QL.n) * TAB.rows + Math.floor(j / QL.n)]; setFill(e, Number.isNaN(v) ? BLANK : sgn(v)); });
+}
+// 지금 그림에 보이는 값 (튜토리얼의 식 아래 "지금" 줄): 감각 o_t, 학습한 모델이 고른 것 (Q 18개 · 번호 k …), seen = 학습할 때 만난 상태인지
+export const tutNow = () => (R?.obs ? { obs: Array.from(R.obs), agent: R.ag ?? null, seen: R.ag?.xi == null || !!opts.agents?.ql?.net.visits[R.ag.xi] } : null);
 // 튜토리얼에서 부분을 누른 것처럼 계산 화면을 연다 (튜토리얼 중에는 표시한 부분만 누를 수 있음). 닫기는 다음 tutQFlow · blurQFlow
 export function tutFocus(key, step, part) {
   if (!R) return;
   focusOn(key, step, part);
 }
-// 누를 수 있는 부분 표시 (사용자 2026-12-24: Transformer Explainer처럼 튜토리얼 때 노란색으로): 글자 뒤 형광펜 바탕 + 돋보기.
-//   형광펜은 옅은 레몬색 (CO₂의 진한 노랑과 구분), 튜토리얼 동안만. icon: 돋보기를 글자 "before" · "after"에, 없으면 바탕만.
-//   fit: 돋보기가 이 사각형(같은 좌표) 안에 들어갈 때만 (월드모델 작은 칸). explorer.js도 이 함수를 씀
+// 누를 수 있는 부분 표시 (사용자 2026-12-24: Transformer Explainer처럼 튜토리얼 때 노란색으로): 글자 뒤 형광펜 바탕.
+//   형광펜은 옅은 레몬색 (CO₂의 진한 노랑과 구분), 튜토리얼 동안만. 돋보기 그림은 뺌 (사용자 2027-01-01 "+돋보기 없애줘"). explorer.js도 이 함수를 씀
 //   t = 글자(그 뒤에 바탕) 또는 묶음 g(맨 앞 자식으로 바탕: 묶음과 함께 숨고 흐려짐). pad = 바탕 여백
-export function tutMark(t, icon = null, fit = null, pad = 4) {
-  const bb = t.getBBox(), I = 10.5, gap = 3.5;
+export function tutMark(t, pad = 4) {
+  const bb = t.getBBox(), g = t.tagName === "g";
   if (!bb.width) return [];
-  if (fit && icon === "after" && bb.x + bb.width + gap + I > fit.x + fit.width - 3) icon = null;
-  const x0 = bb.x - pad - (icon === "before" ? I + gap : 0), w = bb.width + 2 * pad + (icon ? I + gap : 0);
-  const r = el("rect", { class: "tut-mark", x: f1(x0), y: f1(bb.y - pad / 2 - 0.5), width: f1(w), height: f1(bb.height + pad + 1), rx: 3 });
-  const host_ = t.tagName === "g" ? t : t.parentNode;
-  host_.insertBefore(r, t.tagName === "g" ? t.firstChild : t);
-  const out = [r];
-  if (icon) {
-    const ix = icon === "before" ? bb.x - gap - I : bb.x + bb.width + gap, iy = bb.y + (bb.height - I) / 2;
-    const g = el("g", { class: "tut-mag", transform: `translate(${f1(ix)} ${f1(iy)})` }, host_);
-    el("circle", { cx: 4.3, cy: 4.3, r: 3.6 }, g);
-    el("path", { d: "M7 7 L10 10", "stroke-width": 1.7 }, g);
-    el("path", { d: "M2.6 4.3 H6 M4.3 2.6 V6", "stroke-width": 1.1 }, g);
-    out.push(g);
-  }
-  return out;
+  const r = el("rect", { class: "tut-mark", x: f1(bb.x - pad), y: f1(bb.y - pad / 2 - 0.5), width: f1(bb.width + 2 * pad), height: f1(bb.height + pad + 1), rx: 3 });
+  (g ? t : t.parentNode).insertBefore(r, g ? t.firstChild : t);
+  return [r];
 }
 // 이 흐름 그림에서 표시할 부분 (설명 풍선의 "Click →" 줄과 같은 것): card = 카드 제목, vec · feat · state · table = 왼쪽 줄 이름,
 //   q = Q 값 줄 (이름이 없어 칸 줄 자체), act = "action" 줄 이름. 표시한 묶음(같은 data-tut)은 튜토리얼 중에도 누를 수 있다.
@@ -483,14 +580,14 @@ export function tutHint(keys, any = false) {
   for (const e of R.svg.querySelectorAll("[data-tut]")) e.classList.toggle("tut-can", ks.includes(e.dataset.tut));
   const A = tutParts(), Q = !framed();
   for (const k of ks) {
-    const [t, icon, pad] = k === "card" ? [R.mode === "dv3" ? R.cardTitleX : R.cardTitle, "after"] : Q && k === "act" ? [R.actLab, "before"] : Q && k === "q" ? [R.tutA.q[0], "after", 6]
-      : [(R.tutLab?.[R.mode]?.[k] || [])[0]?.querySelector("text"), "before"];
-    if (t) hintEls.push(...tutMark(t, icon, null, pad));
+    const [t, pad] = k === "card" ? [R.mode === "dv3" ? R.cardTitleX : R.cardTitle] : Q && k === "act" ? [R.actLab] : Q && k === "q" ? [R.tutA.q[0], 6]
+      : [(R.tutLab?.[R.mode]?.[k] || [])[0]?.querySelector("text")];
+    if (t) hintEls.push(...tutMark(t, pad));
     // 그림의 그 부분도 누를 수 있으므로 노란 테두리 (사용자 2026-12-26: "오른쪽 모델 부분도 클릭할수 있잖아"):
     //   칸 줄 · 특징 칩 · Q-table · 카드 · 행동 칸 뒤에 노란 바탕(여백만 보여 테두리처럼), "ε-greedy" 글자는 형광펜
-    for (const p of A[k] || []) if (p !== t) hintEls.push(...tutMark(p, null, null, p.tagName === "text" ? 4 : 5));
+    for (const p of A[k] || []) if (p !== t) hintEls.push(...tutMark(p, p.tagName === "text" ? 4 : 5));
     for (const e of R.svg.querySelectorAll(`[data-tut="${k}"][data-fl]`)) {
-      if (inMode(e) && !e.contains(R.fibers[0]) && CLICK[R.mode][e.dataset.part?.split(" ")[0]]) hintEls.push(bandMark(e));   // 36가닥은 그 뒤의 퍼지는 띠가 대신
+      if (inMode(e) && !e.contains(R.fibers[0]) && clickOf(e.dataset.part?.split(" ")[0])) hintEls.push(bandMark(e));   // 36가닥은 그 뒤의 퍼지는 띠가 대신
     }
   }
 }
@@ -526,40 +623,58 @@ export function tutSpot(keys) {
   }
   return r > l ? new DOMRect(l, t, r - l, b - t) : null;
 }
-// 게임 → Sensory input 띠가 게임 쪽에서부터 자라 나옴: (1) 게임 화면 위쪽 → 기둥 → 얇은 띠 (.qf-link 층)
-// (2) 그림 쪽 얇은 띠 → 카드를 감싼 상자. 가림막의 흰 선이 점선 밀기(stroke-dashoffset)로 그려져 나가고, 끝나면 가림막을 뗌
+// 게임 → Sensory input 띠가 게임 쪽에서부터 천천히 차오름 (사용자 2027-01-01 "띠가 튜토리얼때 나타날때 천천히 자연스럽게"):
+//   한 번의 부드러운 움직임으로 게임 화면 위 → 기둥을 따라 위로 → 얇은 띠를 따라 왼쪽으로 → 카드를 감싼 두꺼운 부분은 위에서 아래로 (사용자 2027-01-02 "모델 쪽으로 오면 저 두꺼운 부분은 위에서 아래로 색칠되도록"). 모서리 · 두 층이 이어지는 곳에서도 멈추지 않는다.
+//   앞쪽 끝은 soft(px)만큼 서서히 옅어짐. f = 지금까지 나아간 거리 (px): 네 조각의 가림막이 모두 같은 f로 움직임
+const GROW = { ms: 2200, soft: 60, next: 0.84 };   // ms: 3000은 느림 (사용자 2027-01-02 "약간만 빠르게"). next: 이만큼 지나면 그다음 것 (카드 …)이 나타나기 시작
 let grow = null;
 function stopGrow() {
   if (!grow) return;
   const g = grow;
   grow = null;
-  for (const a of g.anims) a.cancel();
-  for (const e of g.els) e.removeAttribute("mask");
+  cancelAnimationFrame(g.raf);
+  clearTimeout(g.timer);
+  for (const e of [R.band, R.enc]) e.removeAttribute("mask");
   g.done();
 }
 export function tutGrowBand() {
   if (!R) return Promise.resolve();
   stopGrow();
-  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return Promise.resolve();
+  if (still()) return Promise.resolve();
   R.linkKey = "";
   layoutLinks();
-  const parts = [];
-  if (R.link.style.display !== "none" && R.growL.len > 0) parts.push([R.growL, [R.band], 900, 0]);
-  parts.push([R.growS, [R.tail, R.box], 520, parts.length ? 900 : 0]);
-  return new Promise((done) => {
-    const g = grow = { anims: [], els: [], done };
-    for (const [m, els, dur, delay] of parts) {
-      m.path.style.strokeDasharray = `${f1(m.len)} ${f1(m.len)}`;
-      for (const e of els) { e.setAttribute("mask", `url(#${m.id})`); g.els.push(e); }
-      g.anims.push(m.path.animate([{ strokeDashoffset: m.len }, { strokeDashoffset: 0 }],
-        { duration: dur, delay, easing: "cubic-bezier(.5, 0, .3, 1)", fill: "backwards" }));
+  const B = R.link.style.display !== "none" ? R.bandBox : null, k = R.svg.getScreenCTM()?.a || 1, { col, lane, tail, box } = R.grow, S = GROW.soft, ex = ENC.x + ENC.w;
+  const up = B ? B.top - B.bB : 0, across = B ? B.xl - B.x0 : 0, along = (VBW - ex) * k, fill = (ENC.h - THIN / 2) * k;   // 기둥 · 얇은 띠 (화면 쪽) · 얇은 띠 (그림 쪽) · 상자
+  const total = up + across + along + fill + S;
+  if (B) {
+    put(col.r, { x: B.xl, y: B.bT - 2, width: B.xr - B.xl + 2, height: B.top - B.bT + 4 });
+    put(lane.r, { x: B.x0 - 2, y: B.bT - 2, width: B.xl - B.x0 + 2.5, height: B.bB - B.bT + B.fi + 4 });
+  }
+  const at = (f) => {
+    if (B) {
+      const y = B.top - f, x = B.xl - (f - up);
+      put(col.g, { x1: 0, x2: 0, y1: y + S, y2: y });
+      put(lane.g, { y1: 0, y2: 0, x1: x + S, x2: x });
     }
-    Promise.all(g.anims.map((a) => a.finished)).then(() => {
+    const x = VBW - (f - up - across) / k, r = (f - up - across - along) / k, s = S / k;
+    put(tail.g, { y1: 0, y2: 0, x1: x + s, x2: x });
+    const y = ENC.y + THIN / 2 + r;   // 띠의 앞쪽 끝이 닿을 때 띠 두께의 가운데: 왼쪽으로 오던 끝과 아래로 내려가는 끝의 진하기가 맞물림
+    put(box.g, { x1: 0, x2: 0, y1: y - s, y2: y });
+  };
+  at(0);
+  R.band.setAttribute("mask", "url(#qf-grow-l)");
+  R.enc.setAttribute("mask", "url(#qf-grow-s)");
+  return new Promise((done) => {
+    const g = grow = { done }, t0 = performance.now();
+    const tick = (now) => {
       if (grow !== g) return;
-      grow = null;
-      for (const e of g.els) e.removeAttribute("mask");
-      done();
-    }, () => {});
+      const t = Math.min(1, Math.max(0, (now - t0) / GROW.ms));
+      at((total * (1 - Math.cos(Math.PI * t))) / 2);
+      if (t >= GROW.next) done();
+      if (t < 1) g.raf = requestAnimationFrame(tick); else stopGrow();
+    };
+    g.raf = requestAnimationFrame(tick);
+    g.timer = setTimeout(() => { if (grow === g) stopGrow(); }, GROW.ms + 500);   // 화면이 가려져 프레임이 오지 않아도 끝나게
   });
 }
 
@@ -580,8 +695,11 @@ function laneMask(L, a) {
 }
 function draw(e, delay, duration, easing = EASE) {
   const fl = e.dataset.fl, o = { delay, duration, easing, fill: "backwards" };
-  const dash = (p) => { const n = p.getTotalLength(), a = `${n} ${n}`; return p.animate([{ strokeDasharray: a, strokeDashoffset: `${n}` }, { strokeDasharray: a, strokeDashoffset: "0" }], o); };
-  if (fl === "rib") return [...e.children].map(dash);
+  const dash = (p, q) => { const n = p.getTotalLength(), a = `${n} ${n}`; return p.animate([{ strokeDasharray: a, strokeDashoffset: `${n}` }, { strokeDasharray: a, strokeDashoffset: "0" }], { ...o, ...q }); };
+  if (fl === "rib") return R.ribs.flatMap((p, i) => {   // 줄기가 거의 다 자라면 두 키로 가는 가지가 이어서
+    const t = R.forks[i].length ? 0.8 : 1;
+    return [dash(p, { duration: duration * t }), ...R.forks[i].map((b) => dash(b.e, { delay: delay + duration * 0.76, duration: duration * 0.24, easing: "ease-out" }))];
+  });
   if (fl === "lane") return [...[...e.querySelectorAll(".qf-stub")].map((p) => p.animate([{ opacity: 0 }, { offset: 1 }], { delay, duration: 200, fill: "backwards" })),   // 좁은 화면의 a_t 옆 조각도 길과 함께
     ...R.lanes.filter((L) => L.path.parentNode === e).map((L) => laneMask(L, dash(L.line)))];
   return [e.animate([{ clipPath: CLIP[fl] }, { clipPath: "inset(0 0 0 0)" }], o)];
@@ -832,13 +950,15 @@ function build() {
     //   상자(위 두 모서리 둥긂) + 오른쪽으로 나가는 얇은 띠(qf-tail)를 따로 그린다: 계산 화면을 열면 띠만 사라지고 상자는 찌그러진 채 남음.
     //   얇은 띠는 상자의 오른쪽 위 둥근 모서리를 덮고 상자 안으로 2만큼 겹쳐서 둘이 합친 모양 = 한 도형 (이음매 없음).
     //   상자와 그 아래 input 벡터로 퍼지는 곳도 따로 (튜토리얼: 상자는 띠와 함께, 퍼지는 곳은 벡터화 단계에 나타남). 0.5만큼 겹쳐 이음매 없음
+    //   R.enc = 상자 + 얇은 띠: 자라 나오는 동안 가림막을 한 번만 씌워, 둘이 겹친 곳이 진해 보이지 않게 (tutGrowBand)
     const x0 = ENC.x, x1 = ENC.x + ENC.w, yT = ENC.y, yb = ENC.y + THIN, r = ENC.r, f = 8;
+    R.enc = el("g", {}, svg);
     R.box = el("path", { d: `M${x0},${yT + r} A${r} ${r} 0 0 1 ${x0 + r},${yT} H${x1 - r} A${r} ${r} 0 0 1 ${x1},${yT + r} V${eB + 0.5} H${x0} Z`,
-      fill: BAND, "data-part": "card", "data-tut": "band" }, svg);
+      fill: BAND, "data-part": "card", "data-tut": "band" }, R.enc);
     R.spread = el("path", { class: "qf-no-dv3", d: `M${x1},${eB} C${x1},${eM} ${inR},${eM} ${inR},${IN.cy} H${inL} C${inL},${eM} ${x0},${eM} ${x0},${eB} Z`,
       fill: BAND, "data-part": "card", "data-tut": "vec", "data-fl": "d" }, svg);
     R.tail = el("path", { class: "qf-tail", d: `M${x1 - r},${yT} H${VBW} V${yb} H${x1 + f} Q${x1},${yb} ${x1},${yb + f} H${x1 - 2} V${yT + r} H${x1 - r} Z`,
-      fill: BAND, "data-tut": "band" }, svg);
+      fill: BAND, "data-tut": "band" }, R.enc);
   }
 
   // ----- 카드 → input: 카드 아랫변에서 36가닥이 가늘게(FIB.w0) 곧장 내려와, 상자 아랫변부터 펼쳐지며 점점 굵어져
@@ -1024,7 +1144,7 @@ function build() {
   {
     const gE = el("g", {}, gQA), hw = ACT.w0 / 2, gx1 = epsX + ACT.eps;
     el("path", { d: hband(qx0 + qTot, qy, qy + ACT.qw, epsX, acy - hw, acy + hw), fill: rgb([91, 100, 114], 0.2), "data-part": "qe", "data-tut": "act", "data-fl": "r" }, gE);
-    actFan(el("g", { "data-part": "ea", "data-tut": "act", "data-fl": "r", "data-or": 2 }, gE), gx1, acy, ax, aY, (c) => rgb(c, 0.45));
+    R.fanQ = actFan(el("g", { "data-part": "ea", "data-tut": "act", "data-fl": "r", "data-or": 2 }, gE), gx1, acy, ax, aY, (c) => rgb(c, TONE.none));
   }
   const gQ = el("g", { class: "qf-cells", "data-part": "q", "data-tut": "q" }, gQA);
   el("rect", { class: "qf-hit", x: qx0, y: qy, width: qTot, height: ACT.qw, fill: "transparent" }, gQ);   // 칸 사이 틈에서 풍선 · 가중치 선이 깜빡이지 않게
@@ -1046,13 +1166,12 @@ function build() {
   const te = text(gQA, epsX + ACT.eps / 2, ACT.y + ACT.h / 2 + 4, "ε-greedy", { size: 11, fill: SUB, a: "middle" });
   te.dataset.part = "qe";
   te.dataset.tut = "act";
-  tipOn(te, () => tipHTML("ε-greedy", "", `with probability 1 − ε the k with the largest Q(${qArg()}, k), otherwise a random k (ε = 0.05 here, as at the end of training); a<sub>t</sub> = A[k<sub>t</sub>] (18 actions = forward {0, 0.5, 1} × turn {−1, 0, 1} × jump {no, yes})`));
+  tipOn(te, () => tipHTML("ε-greedy", "", `with probability 1 − ε the k with the largest Q(${qArg()}, k), otherwise a random k (ε = 0.05 here, as at the end of training); a<sub>t</sub> = A[k<sub>t</sub>] (18 actions = forward {0, +0.5, +1} × turn {−1 left, 0, +1 right} × jump {−1 no, +1 yes})`));
   const gA = el("g", { class: "qf-cells", "data-part": "ea", "data-tut": "act", "data-or": 3 }, gQA);
   R.qa = actCells(gA, ax, aY);
   tipOn(gA, (t) => {
     const i = t.dataset?.a;
-    const v = R.ag?.act?.[i];
-    return i == null ? null : tipHTML(`a<sub>t</sub>[${i}] · ${A_NAME[+i]}${v == null ? "" : ` = ${+i === 2 ? (v > 0.5 ? "yes" : "no") : f2(v)}`}`, "", A_NOTE[+i]);
+    return i == null ? null : actTip(+i, R.ag?.act?.[i]);
   });
 
   // 왼쪽 단계 이름 (a 이름 · b 크기 · c DQN에서 무엇을 바꿨는지). 두 구조가 같이 쓰는 이름은 tAll, 다른 것은 tQL · tDQN.
@@ -1114,7 +1233,7 @@ function build() {
   paintNets();
   // 누르기: 부분 → 그 계산, 빈 곳 → 계산 화면 닫기 (계산 화면이 열려 있을 때)
   host.addEventListener("click", (e) => {
-    const part = e.target.closest?.("[data-part]")?.dataset.part.split(" ")[0], f = part && CLICK[R.mode][part];
+    const part = e.target.closest?.("[data-part]")?.dataset.part.split(" ")[0], f = part && clickOf(part);
     // 튜토리얼 동안은 노랗게 표시한 부분(tut-can)만 (모두 보이는 단계는 전부)
     if (f) { if (!R.tut || R.tutAny || e.target.closest?.(".tut-can")) focusOn(f[0], f[1], part); }
     else if (R.focus) unfocus();
@@ -1125,28 +1244,50 @@ function build() {
   //   그림 오른쪽 끝에서 그림 쪽 얇은 띠와 이어진다 (윗변이 한 줄)
   R.band = el("path", { fill: BAND, "data-tut": "band" }, link);
   //   a_t → 게임: 세 띠가 오른쪽으로 가다 위로 꺾여 게임 화면 아래의 세 입력(전진 · 회전 · 점프)으로 들어감
+  //   전진 · 회전은 끝에서 두 키로 갈라짐 (R.forks: 눌리는 키 쪽 가지만 켜짐). 키보드 판 위 · 키 아래에 그림
+  R.kb = el("rect", { class: "qf-kb", rx: 9, height: PORT.h, "data-tut": "ports" }, link);
   const gR = el("g", { "data-tut": "out", "data-fl": "rib" }, link);
-  for (let i = 0; i < 3; i++) R.ribs.push(el("path", { fill: "none", stroke: rgb(A_COL[i], 0.45) }, gR));
+  for (let i = 0; i < 3; i++) R.ribs.push(el("path", { class: "qf-glow", fill: "none", stroke: flat(A_COL[i], TONE.none) }, gR));
+  R.forks = KEYS.map((ks, i) => {
+    const g = el("g", {}, gR);
+    return ks.length < 2 ? [] : ks.map(([, sign]) => ({ sign, e: el("path", { class: "qf-glow", fill: "none", stroke: flat(A_COL[i], TONE.none) }, g) }));
+  });
   const portG = [];
   for (let i = 0; i < 3; i++) {
-    const g = el("g", { class: "qf-port", "data-tut": "out" }, link);
+    const g = el("g", { class: "qf-port", "data-tut": "ports", "data-port": i }, link);   // 튜토리얼: 게임 설명 때 먼저 나타남 (세 띠 "out"은 나중에)
     portG.push(g);
-    const r = el("rect", { rx: 5, fill: shade(A_COL[i], 0.14), stroke: rgb(A_COL[i]), "stroke-width": 1, height: PORT.h }, g);
-    const t = el("text", { "text-anchor": "middle", "font-size": 11.5, "font-weight": 600, fill: rgb(A_COL[i]) }, g);
-    t.textContent = A_NAME[i];
-    tipOn(g, tipHTML(`${A_NAME[i]} (game input)`, "", A_NOTE[i]));
-    R.ports.push({ r, t });
+    const hit = el("rect", { fill: "transparent" }, g);   // 키 사이 · 글자 둘레도 한 묶음으로
+    const t = el("text", { class: "qf-pt", "text-anchor": "middle", "font-size": 12, "font-weight": 600 }, g);
+    el("tspan", {}, t).textContent = A_NAME[i];
+    const val = el("tspan", { class: "qf-pval", "font-weight": 700 }, t);
+    //   키 하나 = 옆면(base) + 눌리면 내려가는 윗면(top: face + 글자)
+    const keys = KEYS[i].map(([name, sign]) => {
+      const kg = el("g", { class: "qf-key" }, g), base = el("rect", { rx: 5, fill: rgb(KEY_SIDE) }, kg), top = el("g", { class: "qf-glow" }, kg), face = el("rect", { rx: 5, fill: "#fff", stroke: rgb(KEY_EDGE), "stroke-width": 1 }, top);
+      const mark = name === "space" ? el("text", { "text-anchor": "middle", "font-size": 11.5, "font-weight": 600 }, top) : el("path", { d: "M0,5.5V-5M-4.4,-0.8L0,-5.2L4.4,-0.8" }, top);
+      if (name === "space") mark.textContent = "Space";
+      return { name, sign, base, top, face, mark };
+    });
+    tipOn(g, () => actTip(i, (framed() ? R.wv : R.ag)?.act?.[i], `${A_NAME[i]} · game input`));
+    R.ports.push({ g, hit, t, val, keys });
   }
 
   // 튜토리얼: 설명 풍선이 가리킬 부분 (tutRect)과, 게임 → 카드 띠가 게임 쪽에서부터 자라 나오게 하는 가림막 (tutGrowBand).
-  //   가림막 = 띠의 가운데 줄을 따라 굵은 흰 선을 그려 나감 (선 굵기 > 띠 굵기). 게임 쪽(.qf-link 층)의 줄은 layoutLinks가 정함
-  R.tutA = { band: [R.band], card: [cg], vec: [gIn], feat: chipG, state: [gVec], table: [gTab], q: [gQ], act: [te, gA], out: portG };
-  const mask = (parent, id) => ({ id, path: el("path", { fill: "none", stroke: "#fff", "stroke-linejoin": "miter" }, el("mask", { id }, el("defs", {}, parent))), len: 0 });
-  R.growL = mask(link, "qf-grow-l");
-  R.growS = mask(svg, "qf-grow-s");
-  R.growS.path.setAttribute("d", `M${VBW},${ENC.y + THIN / 2} H${ENC.x}`);   // 그림 오른쪽 끝 → 얇은 띠 → 상자 왼쪽 끝
-  R.growS.path.setAttribute("stroke-width", 2 * ENC.h + 4);                 // 상자 아래 끝까지 덮게
-  R.growS.len = VBW - ENC.x;
+  R.tutA = { band: [R.band], card: [cg], vec: [gIn], feat: chipG, state: [gVec], table: [gTab], q: [gQ], act: [te, gA], out: portG, ports: portG };
+  {
+    const parts = (parent, id, kinds) => {   // 가림막 하나 = 번지는 끝(gradient)을 가진 사각형 몇 개
+      const d = el("defs", {}, parent), fills = kinds.map((k, i) => {
+        const g = el(k, { id: `${id}-${i}`, gradientUnits: "userSpaceOnUse" }, d);
+        return { g, a: el("stop", { offset: 0, "stop-color": "#fff", "stop-opacity": 1 }, g), b: el("stop", { offset: 1, "stop-color": "#fff", "stop-opacity": 0 }, g) };
+      }), m = el("mask", { id }, d);
+      return fills.map((f, i) => ({ ...f, r: el("rect", { fill: `url(#${id}-${i})` }, m) }));
+    };
+    const [col, lane] = parts(link, "qf-grow-l", ["linearGradient", "linearGradient"]), [tail, box] = parts(svg, "qf-grow-s", ["linearGradient", "linearGradient"]);
+    const ex = ENC.x + ENC.w;
+    put(tail.r, { x: ex - 0.5, y: ENC.y - 2, width: VBW - ex + 2, height: THIN + 2 });
+    put(box.r, { x: ENC.x - 2, y: ENC.y - 2, width: ENC.w + 2, height: ENC.h + 5 });
+    el("rect", { fill: box.r.getAttribute("fill"), x: ex - 0.5, y: ENC.y + THIN, width: 10, height: 12 }, box.r.parentNode);   // 얇은 띠 아랫변이 두꺼운 부분으로 꺾이는 둥근 모서리: 두꺼운 부분과 함께
+    R.grow = { col, lane, tail, box };
+  }
   // a_{t−1} 길의 가림막 (draw "lane"). qf-stage 밖에: 그 안의 선은 non-scaling-stroke라 점선 길이가 맞지 않음
   R.lanes.forEach((L, i) => {
     L.id = `qf-lane${i}`;
@@ -1183,7 +1324,7 @@ function layoutLinks() {
   const wMax = panel.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
   const base = g.getBoundingClientRect().top - (parseFloat(g.style.marginTop) || 0);
   const top = bB + COL.h * s;
-  const size = Math.floor(Math.max(160, Math.min(wMax, aTop - 26 - PORT.h - PORT.below - top)));
+  const u = kbScale(s), size = Math.floor(Math.max(160, Math.min(wMax, aTop - 26 - (PORT.h + PORT.below) * u - top)));
   const mt = `${Math.max(0, Math.round(top - base))}px`, wd = `${size}px`;
   if (g.style.marginTop !== mt) g.style.marginTop = mt;
   if (g.style.width !== wd) g.style.width = wd;
@@ -1196,20 +1337,30 @@ function layoutLinks() {
   const x0 = end.x - 1, xr = gr.left + COL.r * gr.width, xl = Math.max(x0 + 2 * COL.fi, gr.left + COL.l * gr.width), rc = COL.rc, fi = COL.fi;
   R.band.setAttribute("d", `M${f1(x0)},${f1(bT)} H${f1(xr - rc)} Q${f1(xr)},${f1(bT)} ${f1(xr)},${f1(bT + rc)} V${f1(gr.top)} H${f1(xl)}`
     + ` V${f1(bB + fi)} Q${f1(xl)},${f1(bB)} ${f1(xl - fi)},${f1(bB)} H${f1(x0)} Z`);
-  //     튜토리얼 가림막의 가운데 줄: 게임 화면 위쪽 가운데 → 기둥을 따라 위로 → 얇은 띠를 따라 그림 오른쪽 끝까지 (굵기 = 기둥 너비 + 여유)
-  const xc = (xl + xr) / 2, ym = (bT + bB) / 2;
-  R.growL.path.setAttribute("d", `M${f1(xc)},${f1(gr.top)} V${f1(ym)} H${f1(x0)}`);
-  R.growL.path.setAttribute("stroke-width", f1(Math.max(xr - xl, THIN * s) + 8));
-  R.growL.len = gr.top - ym + xc - x0;
-  // 2b) a_t → 게임 화면 아래 세 입력: 오른쪽으로 가다 위로 꺾여 입력 칸 아래로 들어감 (위 칸 = 왼쪽 입력 = 안쪽 고리)
-  const pw = (gr.width - 2 * PORT.gap) / 3, py = gr.bottom + PORT.below, rw = Math.max(5, aH * s * ACT.rib);
-  for (let i = 0; i < 3; i++) {
-    const a = P(aX, aY(i) + aH * 0.5), px = gr.left + i * (pw + PORT.gap);
-    R.ribs[i].setAttribute("d", corner(a.x, a.y, px + pw / 2, a.y, px + pw / 2, py + PORT.h));
+  R.bandBox = { x0, xl, xr, bT, bB, top: gr.top, fi };   // 튜토리얼에서 자라 나올 때 (tutGrowBand)
+  // 2b) a_t → 게임 화면 아래의 키보드: 오른쪽으로 가다 위로 꺾여 키 아래로 들어감 (위 칸 = 왼쪽 묶음 = 안쪽 고리). 두 키 묶음은 끝에서 좌우로 갈라짐
+  //     판 너비 = 게임 화면 (작으면 글자가 들어갈 PORT.min까지, 게임 칸 안에서)
+  const pr = panel.getBoundingClientRect(), pl = pr.left + parseFloat(cs.paddingLeft), kbw = Math.min(wMax, Math.max(gr.width, PORT.min * u));
+  const kx = Math.max(pl, Math.min(pl + wMax - kbw, gr.left + (gr.width - kbw) / 2)), py = gr.bottom + PORT.below * u, pad = PORT.pad * u, kh = PORT.kh * u, fh = (PORT.kh - PORT.side) * u, rw = Math.max(5, aH * s * ACT.rib);
+  const kw = (kbw - 2 * pad) * PORT.kw, y1 = py + PORT.ky * u, kb = y1 + kh;
+  R.ku = u;
+  R.kb.setAttribute("x", f1(kx)); R.kb.setAttribute("y", f1(py)); R.kb.setAttribute("width", f1(kbw)); R.kb.setAttribute("height", f1(PORT.h * u)); R.kb.setAttribute("rx", f1(9 * u));
+  for (let i = 0, x = kx + pad; i < 3; i++) {
+    const p = R.ports[i], two = p.keys.length > 1, w = two ? 2 * kw + PORT.in * u : kx + kbw - pad - x, cx = x + w / 2, a = P(aX, aY(i) + aH * 0.5);
+    const fy = two ? kb + Math.min(PORT.fork * u, 0.58 * (a.y - kb)) : kb;
+    R.ribs[i].setAttribute("d", corner(a.x, a.y, cx, a.y, cx, fy));
     R.ribs[i].setAttribute("stroke-width", f1(rw));
-    const { r, t } = R.ports[i];
-    r.setAttribute("x", f1(px)); r.setAttribute("y", f1(py)); r.setAttribute("width", f1(pw));
-    t.setAttribute("x", f1(px + pw / 2)); t.setAttribute("y", f1(py + PORT.h / 2 + 4));
+    p.hit.setAttribute("x", f1(x)); p.hit.setAttribute("y", f1(py)); p.hit.setAttribute("width", f1(w)); p.hit.setAttribute("height", f1(PORT.h * u));
+    p.t.setAttribute("x", f1(cx)); p.t.setAttribute("y", f1(py + PORT.lab * u)); p.t.setAttribute("font-size", f1(12 * u));
+    p.keys.forEach((k, j) => {
+      const q = two ? kw : w, x1 = x + j * (kw + PORT.in * u), m1 = x1 + q / 2;
+      for (const [e, y, h] of [[k.base, kb - fh, fh], [k.face, y1, fh]]) { e.setAttribute("x", f1(x1)); e.setAttribute("y", f1(y)); e.setAttribute("width", f1(q)); e.setAttribute("height", f1(h)); e.setAttribute("rx", f1(5 * u)); }
+      if (k.name === "space") { k.mark.setAttribute("x", f1(m1)); k.mark.setAttribute("y", f1(y1 + fh / 2 + 4 * u)); k.mark.setAttribute("font-size", f1(11.5 * u)); }
+      else k.mark.setAttribute("transform", `translate(${f1(m1)},${f1(y1 + fh / 2)}) rotate(${ARROW[k.name]}) scale(${u.toFixed(2)})`);
+      const f = R.forks[i][j]?.e;
+      if (f) { const d = fy - kb; f.setAttribute("d", `M${f1(cx)},${f1(fy + 1)} V${f1(fy)} C${f1(cx)},${f1(kb + 0.35 * d)} ${f1(m1)},${f1(fy - 0.3 * d)} ${f1(m1)},${f1(kb - 1)}`); f.setAttribute("stroke-width", f1(rw)); }
+    });
+    x += w + PORT.out * u;
   }
 }
 
@@ -1388,7 +1539,7 @@ function buildWM(gW) {
 
   //   하행(DreamerV3: Actor 마지막 층) → a_t: Q-learning의 ε-greedy → a_t와 같은 그림 (actFan)
   under();
-  actFan(el("g", { "data-part": "da", "data-tut": "act", "data-fl": "r" }, gP), WA.x0, WA.yc, WA.x, WA.y, flat);
+  R.fanW = actFan(el("g", { "data-part": "da", "data-tut": "act", "data-fl": "r" }, gP), WA.x0, WA.yc, WA.x, WA.y, (c) => flat(c));
 
   // ----- 두 모델이 닿는 곳 2: a_{t−1} = 게임으로 가는 띠에서 위로 갈라져 → 오른쪽 길로 올라가 → 가늘게 좁아지며 벡터 오른쪽 변 x1 (세로 가운데 yc)로. 좁아지는 모양은 actFan과 같음 -----
   //   게임으로 가는 띠(.qf-link 층)가 없을 때 (계산 화면 · 좁은 화면)만 a_t 칸까지 잇는 조각(.qf-stub)을 보임: 그 띠처럼 반투명 (다른 길과 엇갈리는 곳이 진해져 이어진 것과 구분됨)
@@ -1398,12 +1549,12 @@ function buildWM(gW) {
     const xa = WA.x + WA.w, yt = (i) => WA.y(i) + WA.h / 2 - ah;                            // yt: 게임으로 가는 띠의 윗변
     WA.lane.forEach((x, i) => {
       const T = yc + (i - 1) * WA.p, c = yc + (i - 1) * (ACT.w0 + 1), xm = f1(x - ah - r1), y2 = (v) => v.toFixed(2);   // T · c: 나란히 갈 때 · 벡터 끝에서의 띠 가운데, xm: 두 모서리 원의 중심 x
-      const lane = el("path", { d: `M${xm},${y2(yt(i))} A${r1},${r1} 0 0 0 ${x - ah},${yt(i) - r1} V${T + ah + r1} A${r1},${r1} 0 0 0 ${xm},${T + ah}`
+      const lane = el("path", { class: "qf-glow", d: `M${xm},${y2(yt(i))} A${r1},${r1} 0 0 0 ${x - ah},${yt(i) - r1} V${T + ah + r1} A${r1},${r1} 0 0 0 ${xm},${T + ah}`
         + ` H${xc} C${xh},${y2(T + ah)} ${xh},${y2(c + hw)} ${xf},${y2(c + hw)} V${y2(c - hw)} C${xh},${y2(c - hw)} ${xh},${y2(T - ah)} ${xc},${y2(T - ah)}`
         + ` H${xm} A${r2},${r2} 0 0 1 ${x + ah},${T - ah + r2} V${y2(yt(i))} Z`, fill: flat(A_COL[i]) }, gAP);
-      R.lanes.push({ path: lane, d: `M${x},${y2(yt(i) + 1)} V${T + ah + r1} A${ah + r1},${ah + r1} 0 0 0 ${xm},${T} H${xc} C${xh},${T} ${xh},${y2(c)} ${xf},${y2(c)}` });   // 띠의 가운데 줄 (아래 → 위 → 벡터)
+      R.lanes.push({ path: lane, i, d: `M${x},${y2(yt(i) + 1)} V${T + ah + r1} A${ah + r1},${ah + r1} 0 0 0 ${xm},${T} H${xc} C${xh},${T} ${xh},${y2(c)} ${xf},${y2(c)}` });   // 띠의 가운데 줄 (아래 → 위 → 벡터)
     });
-    WA.lane.forEach((x, i) => el("path", { class: "qf-stub", d: `M${xa},${yt(i)} H${x + ah} A${aw},${aw} 0 0 1 ${x - ah},${yt(i) + aw} H${xa} Z`, fill: rgb(A_COL[i], 0.45) }, gAP));
+    WA.lane.forEach((x, i) => { R.lanes.at(i - 3).stub = el("path", { class: "qf-stub", d: `M${xa},${yt(i)} H${x + ah} A${aw},${aw} 0 0 1 ${x - ah},${yt(i) + aw} H${xa} Z`, fill: rgb(A_COL[i], TONE.none) }, gAP); });
     tipOn(gAP, tip);
     regA("lane", gAP);   // 튜토리얼 풍선이 설 자리 (길의 오른쪽)
   };
@@ -1523,9 +1674,8 @@ function buildWM(gW) {
   F.a.push(...actCells(gAt, WA.x, WA.y));
   tipOn(gAt, (t) => {
     const i = t.dataset?.a;
-    // 뇌의 행동은 −1 ~ 1 연속값 (sim/arena.js step: 음수 전진 = 느린 후진, 도약은 0.5 넘을 때). A_NOTE는 Q의 이산 행동 설명이라 쓰지 않음
-    const nt = ["walking speed: negative walks slowly backward", "turning: negative is left, positive is right", "jumps when above 0.5"][+i];
-    return i == null ? null : tipHTML(`a<sub>t</sub>[${i}] · ${A_NAME[+i]}${val(R.wv?.act?.[+i], 2)}`, "−1 … 1", R.mode === "dv3" ? `${nt}; sampled from the Actor's output${NT}` : `${nt}; read out from the descending neurons`);
+    // 뇌의 행동은 −1 ~ +1 연속값 (sim/arena.js step), 값의 뜻은 Q의 이산 행동과 같음 (actions.js)
+    return i == null ? null : actTip(+i, R.wv?.act?.[+i], undefined, R.mode === "dv3" ? `<br>sampled from the Actor's output${NT}` : "<br>any value from −1 to +1, read out from the descending neurons");
   });
 
   // ----- 줄 이름: 칸 바로 왼쪽 (사용자 2026-12-26 "옆으로", 256 · 16 × 16 같은 크기는 뺌. 크기는 풍선 · 계산 화면에).
@@ -1612,7 +1762,7 @@ function updateAgent(a) {
   R.qc.forEach((e, k) => setFill(e, col(a?.q[k])));
   R.kBox.setAttribute("opacity", a ? 1 : 0);
   if (a) R.kBox.setAttribute("x", f1(R.qx0 + a.k * ACT.qp - 1));
-  R.qa.forEach((e, i) => setFill(e, a ? shade(A_COL[i], (Math.max(-1, Math.min(1, a.act[i] || 0)) + 1) / 2) : BLANK));
+  paintAct(a?.act);
   if (a?.x1) for (const [cells, v] of [[R.l1, a.x1], [R.l2, a.phi]]) cells.forEach((e, i) => setFill(e, unitC(fScale(v[i]))));   // ReLU라 0 이상: 0 = 옅음
 }
 // 뇌 벡터의 칸 = 이웃한 뉴런 몇 개 (explorer.js opts.groups: sens 6묶음 { name, color, idx }, mid 분류별 { name, idx }, dn [{ idx }])
@@ -1672,8 +1822,7 @@ function updateWM(x) {
       R.bins.dn.forEach((b, k) => setFill(F.dn[k], unitC(Math.sqrt(mean(b)))));
     }
   }
-  const a = R.wv.act;
-  for (let i = 0; i < 3; i++) setFill(F.a[i], a ? shade(A_COL[i], (Math.max(-1, Math.min(1, a[i] || 0)) + 1) / 2) : BLANK);
+  paintAct(R.wv.act, brain ? x.aIn : null);
 }
 // DreamerV3의 입력 x_t: 지금 게임 화면(#game)을 64 × 64로 줄인 그림 (카드 안)
 function drawScreen() {

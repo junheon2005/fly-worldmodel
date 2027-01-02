@@ -17,6 +17,7 @@
 // segs: vec 왼쪽에 칸 구간 이름을 붙인다 [{ from, to, label, c }]. 한 칸짜리는 칸 옆에, 긴 구간은 괄호 선 옆에 쓴다
 // off: kind "obs" vec이 관측 36칸의 일부(o_t[off], o_t[off + 1], …)일 때 시작 번호. 칸 색을 그 자리의 감각 색으로
 import { PAL, PALE, rgb, shade } from "./palette.js";
+import { pieces, SUB_DY, SUP_DY } from "./mathtext.js";
 
 const INK = rgb(PAL.real), SUB = "#646b7a", EDGE = "#cfd4dc", HI = rgb(PAL.real);
 const FRAME = "#7d8492", FRAME_W = 1.5;            // 행렬·벡터 테두리
@@ -159,29 +160,11 @@ function drawLegends(ctx, groups, placed, y0, Wl) {
 }
 
 // ---------- 글자: h_t, W^{(1)}, h_{t−1} 같은 아래·위 첨자 ----------
-export function parse(s) {
-  const out = [];
-  let i = 0;
-  while (i < s.length) {
-    const c = s[i];
-    if ((c === "_" || c === "^") && i + 1 < s.length) {
-      let t;
-      if (s[i + 1] === "{") { const j = s.indexOf("}", i + 2); t = s.slice(i + 2, j < 0 ? s.length : j); i = j < 0 ? s.length : j + 1; }
-      else { t = s[i + 1]; i += 2; }
-      out.push({ t, mode: c === "_" ? "sub" : "sup" });
-    } else {
-      let j = i;
-      while (j < s.length && s[j] !== "_" && s[j] !== "^") j++;
-      out.push({ t: s.slice(i, j), mode: "base" });
-      i = j;
-    }
-  }
-  return out;
-}
+// (나누기는 mathtext.js pieces: 수학 기호 조각에는 it = 이탤릭 표시가 붙음)
 // 위첨자 바로 뒤에 아래첨자가 오면(또는 그 반대) 같은 자리에 위아래로 쌓는다 (W^d_1 → 수식 줄의 KaTeX와 같은 모양).
 // 쌓인 두 글자는 넓은 쪽 폭만큼만 자리를 차지한다
 export function runs(s) {
-  const ps = parse(s), out = [];
+  const ps = pieces(s), out = [];
   for (let i = 0; i < ps.length; i++) {
     const p = ps[i], q = ps[i + 1];
     if (p.mode !== "base" && q && q.mode !== "base" && q.mode !== p.mode) { out.push([p, q]); i++; }
@@ -189,12 +172,12 @@ export function runs(s) {
   }
   return out;
 }
-const SUB_DY = 0.24, SUP_DY = 0.42;   // 첨자 높이 (글자 크기에 대한 비율): 아래첨자는 조금만 내려 이름 아래로 덜 튀어나오게
+const fontOf = (p, size, weight, italic) => `${italic || p.it ? "italic " : ""}${weight ? weight + " " : ""}${p.mode === "base" ? size : size * 0.72}px Segoe UI`;
 function measure(ctx, s, size, weight = "") {
   let w = 0;
   for (const run of runs(s)) {
     let rw = 0;
-    for (const p of run) { ctx.font = `${weight ? weight + " " : ""}${p.mode === "base" ? size : size * 0.72}px Segoe UI`; rw = Math.max(rw, ctx.measureText(p.t).width); }
+    for (const p of run) { ctx.font = fontOf(p, size, weight); rw = Math.max(rw, ctx.measureText(p.t).width); }
     w += rw;
   }
   return w;
@@ -208,8 +191,7 @@ export function label(ctx, x, y, s, { size = 11.5, color = INK, align = "center"
   for (const run of runs(s)) {
     let rw = 0;
     for (const p of run) {
-      const sz = p.mode === "base" ? size : size * 0.72;
-      ctx.font = `${weight ? weight + " " : ""}${italic && p.mode === "base" ? "italic " : ""}${sz}px Segoe UI`;
+      ctx.font = fontOf(p, size, weight, italic);
       ctx.fillText(p.t, cx, y + (p.mode === "sub" ? size * SUB_DY : p.mode === "sup" ? -size * SUP_DY : 0));
       rw = Math.max(rw, ctx.measureText(p.t).width);
     }

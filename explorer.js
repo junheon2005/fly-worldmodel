@@ -7,6 +7,9 @@
 
 import { PAL, rgb, shade } from "./palette.js";
 import { drawCompute, hitCompute, plain, scaleBarHTML, scaleInfo, runs } from "./compute_view.js";
+import { mathHTML, SUB_DY, SUP_DY } from "./mathtext.js";
+import { actionText } from "./actions.js";
+import { actionOf } from "./sim/agents.js";
 import { QL, qlState, showQFlow, updateQFlow, focusQFlow, blurQFlow, tutMark, WF_BRAIN } from "./qflow.js";
 
 const NS = "http://www.w3.org/2000/svg";
@@ -61,23 +64,25 @@ function text(parent, x, y, s, o = {}) {
   return e;
 }
 let gCtx = null;
-function textW(s, size, weight = 400) {
+function textW(s, size, weight = 400, italic = false) {
   gCtx ??= document.createElement("canvas").getContext("2d");
-  gCtx.font = `${weight} ${size}px "Segoe UI", system-ui, sans-serif`;
+  gCtx.font = `${italic ? "italic " : ""}${weight} ${size}px "Segoe UI", system-ui, sans-serif`;
   return gCtx.measureText(s).width;
 }
 // "h_t", "ẑ_{t+1}" 같은 첨자를 tspan으로. x^e_1처럼 위·아래첨자가 붙어 오면 같은 자리에 위아래로 쌓는다
 // (계산 화면 · 수식 줄과 같은 모양): 두 번째 첨자를 첫 첨자 폭만큼 왼쪽으로 당기고, 그 뒤 글자는 넓은 쪽 끝에서 이어 쓴다
 function setText(e, s) {
   e.textContent = "";
-  if (!/[_^]/.test(s)) { e.textContent = s; return; }
+  const rs = runs(s);
+  if (rs.length < 2 && !rs[0]?.[0].it) { e.textContent = s; return; }   // 수학 기호가 없는 글
   const size = +e.getAttribute("font-size") || 11, wt = e.getAttribute("font-weight") || 400;
   let carry = 0;
-  for (const run of runs(s)) {
-    const ws = run.map((p) => (p.mode === "base" ? 0 : textW(p.t, size * 0.72, wt)));
+  for (const run of rs) {
+    const ws = run.map((p) => (p.mode === "base" ? 0 : textW(p.t, size * 0.72, wt, p.it)));
     run.forEach((p, j) => {
       const t = document.createElementNS(NS, "tspan");
-      if (p.mode !== "base") { t.setAttribute("baseline-shift", p.mode === "sub" ? "sub" : "super"); t.setAttribute("font-size", "72%"); }
+      if (p.mode !== "base") { t.setAttribute("baseline-shift", (p.mode === "sub" ? -SUB_DY * size : SUP_DY * size).toFixed(1)); t.setAttribute("font-size", "72%"); }
+      if (p.it) t.setAttribute("font-style", "italic");   // 수학 기호는 이탤릭 (mathtext.js)
       const dx = j === 0 ? carry : -ws[0];
       if (dx) t.setAttribute("dx", dx.toFixed(2));
       t.textContent = p.t;
@@ -164,7 +169,7 @@ function hideTip() { if (tipEl) tipEl.hidden = true; }
 // r: 길, name: 값 이름 (z_{t-1} 꼴), dim: 차원 수 (괄호 안에, 스칼라면 ""), note: 한 줄 설명, label: 길 옆 글자
 function tip(r, name, dim, note = "", label = null) {
   el("path", { d: r.d, class: "arr-hit", "stroke-width": 12 }, r.g);
-  const html = `<div><b>${plain(name)}</b>${dim ? ` <span class="dm">(${dim})</span>` : ""}</div>` + (note ? `<div class="d">${note}</div>` : "");
+  const html = `<div><b>${mathHTML(plain(name))}</b>${dim ? ` <span class="dm">(${dim})</span>` : ""}</div>` + (note ? `<div class="d">${mathHTML(note)}</div>` : "");
   r.label = label;
   if (label) label.classList.add("arr-lab");
   for (const t of [r.g, label]) {
@@ -867,6 +872,13 @@ export function explorerFrame(f, rates) {
   render();
 }
 
+// 튜토리얼의 예시 게임 한 스텝 (main.js): 그림만 바꾸고 보상 기록에는 넣지 않음
+export function explorerDemo(f, rates) {
+  if (!init || !f) return;
+  last = { f, rates };
+  render();
+}
+
 function setMode(m) {
   detailDirty = true;
   mode = m;
@@ -1110,7 +1122,7 @@ function applyTut() {
 }
 // st = null: 끝 (모두 보통). st.show: 나타난 칸 키, st.all: 모두
 export function tutWM(st) { tutSt = st; applyTut(); }
-// 누를 수 있는 곳 노란 표시 (사용자 2026-12-24, qflow.js tutMark와 같은 형광펜 + 돋보기): 칸 이름 (enc gru zpost zprior rew dec ret con
+// 누를 수 있는 곳 노란 표시 (사용자 2026-12-24, qflow.js tutMark와 같은 형광펜): 칸 이름 (enc gru zpost zprior rew dec ret con
 //   sens mid dn crit pi) 또는 "tex" · "btex" = 위 · 아래 상세 칸의 식 (누르면 행렬 연산 화면). null = 없음 (상태 tutHintK · hintWM은 위 tutSt 옆)
 const HINT_BOX = () => ({ enc: W.enc, gru: W.gru, zpost: W.zpost, zprior: W.zprior, rew: W.rew, dec: W.dec, ret: W.ret, con: W.con,
                           sens: B.sens, mid: B.mid, dn: B.dn, crit: B.crit, pi: B.pi });
@@ -1120,7 +1132,7 @@ function applyHintWM() {
   $("wml-tex")?.classList.toggle("tut-mark-el", tutHintK === "tex");
   $("brl-tex")?.classList.toggle("tut-mark-el", tutHintK === "btex");
   const o = flowView() ? null : HINT_BOX()[tutHintK], t = o?.g.querySelector("text");
-  if (t) hintWM = tutMark(t, "after", o.rect.getBBox());
+  if (t) hintWM = tutMark(t);
 }
 export function tutHintWM(k) { tutHintK = k || null; applyHintWM(); }
 // 칸을 누른 것과 같게 (오른쪽 상세 칸이 그 칸의 계산 화면으로)
@@ -1156,11 +1168,13 @@ function source() {
   const { f, rates } = last;
   if (mode === "real") {
     const wm = f.wm;
+    // 뇌가 게임을 하는 구조로 막 바꿔 (멈춘 채일 수도) 이 프레임을 Q-learning · DQN이 했으면, 같은 관측에서 뇌가 고른 행동을 보여 준다 (agentStep과 같은 규칙)
+    const act = !ql && !dqn && f.agent && f.mode !== "human" && f.brain_action ? f.brain_action : f.action;
     // without z · without h: 학습한 그 모델이 이번 스텝에 계산한 값 (sim/compare_models.js). of = 값의 주인, x = 계산 화면용 가중치
     const key = noZ ? "noz" : noH ? "noh" : null, own = key && init.compare?.[key] && f.compare?.[key];
-    if (own) return { label: `step ${f.step}`, obs: f.obs, act: f.action, rates, of: key, x: init.compare[key].x, wm: own, hPrev: own.hPrev, zPrev: own.zPrev, aIn: own.aIn, io: f.brain_io };
+    if (own) return { label: `step ${f.step}`, obs: f.obs, act, rates, of: key, x: init.compare[key].x, wm: own, hPrev: own.hPrev, zPrev: own.zPrev, aIn: own.aIn, io: f.brain_io };
     return {
-      label: `step ${f.step}`, obs: f.obs, act: f.action, rates, agent: agentStep(f),
+      label: `step ${f.step}`, obs: f.obs, act, rates, agent: agentStep(f),
       wm: wm && { h: wm.h, z: wm.z, prior: wm.prior_probs, post: wm.z_probs, e: wm.embed, aIn: wm.a_prev, recon: wm.recon,
                   reward: wm.reward_pred, cont: wm.cont, value: wm.value, kl: wm.surprise },
       hPrev: wm?.h_prev, zPrev: wm?.z_prev, aIn: wm?.a_prev, io: f.brain_io,
@@ -1223,7 +1237,7 @@ function render() {
   }
 }
 
-const head = (t, sub) => `<div class="xd-head"><span class="xd-title">${t}</span><span class="muted">${sub}</span></div>`;
+const head = (t, sub) => `<div class="xd-head"><span class="xd-title">${mathHTML(t)}</span><span class="muted">${mathHTML(sub)}</span></div>`;
 
 // 상세 화면 안에서 캔버스에 쓸 수 있는 높이: 상세 칸 높이 − (제목·감각 막대·안내·설명 높이)
 // 그림을 이 높이에 맞춰 그려서 스크롤 없이 한 화면에 들어가게 한다.
@@ -1281,7 +1295,7 @@ const OBS_SEGS = [
 const OBS_CELLS = { big: [0, 1, 2, 3], gapsBefore: [2, 4, 20] };
 const OBS_NAME = (i) => (i < 2 ? `food odor ${i ? "right" : "left"}` : i < 4 ? `CO₂ ${i === 3 ? "right" : "left"}` : i < 20 ? `left eye cell ${i - 3}` : `right eye cell ${i - 19}`);
 const OBS = { names: OBS_NAME, cells: OBS_CELLS }, OBS_L = { ...OBS, segs: OBS_SEGS };   // 관측 벡터 옵션. OBS_L은 구간 이름도 붙임
-const ACT_NAME = (i) => ["forward", "turn (+ = left)", "jump"][i];
+const ACT_NAME = (i) => ["forward", "turn (− left, + right)", "jump"][i];   // 값의 뜻: actions.js
 const ZNAME = (i) => `group ${Math.floor(i / 16) + 1}, class ${(i % 16) + 1}`;
 
 // 한 층의 Linear: W · x + b = y (→ LN, SiLU → x')
@@ -1489,10 +1503,10 @@ const graphFor = (key, k = 0) => (dv3 && GRAPHS_DV3[key] ? GRAPHS_DV3 : GRAPHS)[
 
 // ---------- DQN 계산 화면 ----------
 // Q-network = Encoder (o_t (36) → 256 → φ_t (256), ReLU) + Q head (φ_t → Q(o_t, ·) (18)). 행동은 18가지로 나눔:
-// 전진 {0, 0.5, 1} × 회전 {−1, 0, 1} × 점프 {안 함, 함}. 행동 고르기: 확률 1−ε로 Q가 가장 큰 행동, ε로 아무 행동
+// 전진 {0, 0.5, 1} × 회전 {−1 왼쪽, 0, +1 오른쪽} × 점프 {−1 안 함, +1 함} (actions.js). 행동 고르기: 확률 1−ε로 Q가 가장 큰 행동, ε로 아무 행동
 const DQN_KEYS = ["qobs", "qenc", "qhead", "act"];   // DQN 칸 (wmSel). qobs = Sensory input → o_t (Q-learning과 같음)
 const DV3_LOW = ["crit", "pi"];               // DreamerV3 아래 틀 칸 (brSel): Critic · Actor
-const QNAME = (k) => `forward ${[0, 0.5, 1][Math.floor(k / 6)]}, turn ${[-1, 0, 1][Math.floor(k / 2) % 3]}, jump ${k % 2 ? "yes" : "no"}`;
+const QNAME = (k) => actionText(actionOf(k));
 // 학습한 모델이 있으면 그 값 (s.agent = 이번 스텝, agentStep), 없으면 빈 칸. Q 18개는 고른 행동 k_t의 칸이 꼭 보이게 (pick, compute_view)
 const QV = (a, label) => (a ? V(a.q, label, "signed", "j", { names: QNAME, pick: a.k }) : BV(18, label, "signed", { names: QNAME }));
 const qHit = (T) => (i, k) => { const v = T.data[i * T.cols + k]; return { text: `Q[${i}, ${k}] · ${QNAME(k)} · ${Number.isNaN(v) ? "state never visited in training" : `${v < 0 ? "−" : ""}${Math.abs(v).toFixed(2)}`}` }; };
@@ -1882,7 +1896,7 @@ const GRAPHS = {
 // 글자 폭 (쌓인 위·아래첨자는 넓은 쪽 폭만)
 const tw = (s, size) => {
   let w = 0;
-  for (const run of runs(s)) w += Math.max(...run.map((p) => textW(p.t, p.mode === "base" ? size : size * 0.72)));
+  for (const run of runs(s)) w += Math.max(...run.map((p) => textW(p.t, p.mode === "base" ? size : size * 0.72, 400, p.it)));
   return w;
 };
 
@@ -2128,7 +2142,7 @@ function renderSteps(which, key, layer) {
   if (host.dataset.key !== gkey) {
     host.dataset.key = gkey;
     if (graph) renderStepGraph(host, layer.steps, graph, k);
-    else host.innerHTML = layer.steps.length > 1 ? layer.steps.map((x, i) => `<button data-k="${i}"${i === k ? ' class="on"' : ""}>${i + 1} · ${plain(x.chip)}</button>`).join("") : "";
+    else host.innerHTML = layer.steps.length > 1 ? layer.steps.map((x, i) => `<button data-k="${i}"${i === k ? ' class="on"' : ""}>${i + 1} · ${mathHTML(plain(x.chip))}</button>`).join("") : "";
   }
   setTex($(P.tex), st.tex);
   // 제목 줄(오른쪽 위 문구 포함) · 단계 구조 · 식 · "Computation" 제목 높이만큼 그림 자리를 뺀다
@@ -2207,13 +2221,13 @@ function renderRewardInset() {
   const k = (v) => `<b>${f2(v)}</b>`;
   const icon = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 12.5 6 8l3 2.5L14 4"/></svg>`;
   // 글자는 span 하나로 묶는다 (단추가 flex라 묶지 않으면 아래첨자가 따로 떨어져 보임)
-  setHTML(btn, `<span>${real
+  setHTML(btn, mathHTML(`<span>${real
     ? `predicted r̂<sub>t</sub> ${k(f.wm.reward_pred)} · actual r<sub>t</sub> ${k(f.wm.reward_real)}`
-    : `imagined r̂ (step +${d?.step ?? 0}) ${k(d?.reward ?? 0)}`}</span>` + icon);
+    : `imagined r̂ (step +${d?.step ?? 0}) ${k(d?.reward ?? 0)}`}</span>`) + icon);
   if (box.hidden) return;
-  setHTML($("wml-inset-title"), real
+  setHTML($("wml-inset-title"), mathHTML(real
     ? `<i class="k real"></i>actual r<sub>t</sub> <i class="k pred"></i>predicted r̂<sub>t</sub> <span>· last ${REW_N} steps</span>`
-    : `<i class="k pred"></i>imagined r̂ <span>· ${im?.reward?.length || 0} imagined steps</span>`);
+    : `<i class="k pred"></i>imagined r̂ <span>· ${im?.reward?.length || 0} imagined steps</span>`));
   const cv = $("wml-inset-cv"), dpr = window.devicePixelRatio || 1, w = cv.clientWidth, h = cv.clientHeight;
   if (!w || !h) return;
   if (cv.width !== Math.round(w * dpr)) cv.width = Math.round(w * dpr);
@@ -2288,7 +2302,7 @@ function renderSenseSide(obs, real) {
     });
     senseBars = { food: lr("bs-food", PAL.food), co2: lr("bs-co2", PAL.co2) };
   }
-  setHTML($("brl-sense-title"), real ? "Sensory input o<sub>t</sub>" : "Imagined input ô<sub>t</sub>");
+  setHTML($("brl-sense-title"), mathHTML(real ? "Sensory input o<sub>t</sub>" : "Imagined input ô<sub>t</sub>"));
   senseBars.food.forEach((f, i) => (f.style.width = `${Math.min(1, obs[i]) * 100}%`));
   senseBars.co2.forEach((f, i) => (f.style.width = `${Math.min(1, obs[2 + i]) * 100}%`));
   // 눈: 왼눈은 바깥 → 앞 순서로 보이게 뒤집어 그린다 (main.js drawEyes와 같은 배치)

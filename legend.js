@@ -2,6 +2,7 @@
 // 색은 palette.js에서 가져와 "한 색 = 한 뜻" 규칙이 화면과 똑같이 보이게 한다.
 // 기호 표는 explorer.js의 계산 화면 표기와 같아야 한다 (한 기호 = 한 뜻).
 import { PAL, rgb } from "./palette.js";
+import { mathHTML } from "./mathtext.js";
 
 const COLORS = [
   [PAL.real, "Real: what actually happened (now, the path so far)."],
@@ -21,7 +22,7 @@ const WM_SYMBOLS = [
   ["x_t,\\ \\hat x_t", "비교 구조 DreamerV3의 관측: 게임 화면 그림 (64×64×3, CNN으로 받음)과 Decoder가 다시 그린 화면"],
   ["\\hat c_t", "DreamerV3 Continue 헤드: 에피소드가 이어질 확률"],
   ["\\mathrm{RMS}", "RMSNorm: DreamerV3 공식 코드의 정규화 (값의 제곱평균으로 나눔)"],
-  ["a_t", "행동: 전진, 회전, 점프"],
+  ["a_t", "행동 [전진, 회전, 점프], 값은 모두 −1 ~ +1. 전진: −1 뒤로 · 0 멈춤 · +1 앞으로, 회전: −1 왼쪽 · 0 곧게 · +1 오른쪽, 점프: −1 안 함 · +1 점프 (0.5보다 크면 점프)"],
   ["r_t,\\ \\hat r_t", "실제 보상, 예측한 보상 (Reward 헤드)"],
   ["\\hat v_t", "예측한 가치(value): 지금부터 앞으로 받을 보상의 합 (Value 헤드, critic)"],
   ["e_t", "인코더 출력"],
@@ -67,13 +68,13 @@ const tex = (el, s) => {
   if (window.katex) window.katex.render(s, el, { throwOnError: false });
   else el.textContent = s;
 };
-const symRows = (list) => list.map(([s, d]) => `<div class="lg-tex" data-tex="${s.replace(/"/g, "&quot;")}"></div><div>${d}</div>`).join("");
+const symRows = (list) => list.map(([s, d]) => `<div class="lg-tex" data-tex="${s.replace(/"/g, "&quot;")}"></div><div>${mathHTML(d)}</div>`).join("");
 
 export function setupLegend() {
   const btn = document.getElementById("legend-btn"), dlg = document.getElementById("legend-dlg");
   if (!btn || !dlg) return;
   document.getElementById("lg-colors").innerHTML =
-    COLORS.map(([c, d]) => `<div class="lg-row"><i class="lg-sw" style="background:${rgb(c)}"></i><span>${d}</span></div>`).join("");
+    COLORS.map(([c, d]) => `<div class="lg-row"><i class="lg-sw" style="background:${rgb(c)}"></i><span>${mathHTML(d)}</span></div>`).join("");
   document.getElementById("lg-sym-wm").innerHTML = symRows(WM_SYMBOLS);
   document.getElementById("lg-sym-br").innerHTML = symRows(BRAIN_SYMBOLS);
   let rendered = false;

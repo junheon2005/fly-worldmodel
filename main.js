@@ -1,7 +1,7 @@
 // 프레임을 받아 세 패널을 갱신한다.
 // 출처는 두 가지: Python 서버(WebSocket, legacy.html) 또는 브라우저 안 시뮬레이션(sim/local_session.js, app.html)
 import { createBrainView, GROUP_SWATCH, GROUP_LABELS, LEGEND } from "./brain.js";
-import { setupExplorer, explorerFrame } from "./explorer.js";
+import { setupExplorer, explorerFrame, explorerDemo } from "./explorer.js";
 import { PAL, rgb, shade } from "./palette.js";
 import { setupLegend } from "./legend.js";
 import { setupTutorial } from "./tutorial.js";
@@ -690,7 +690,29 @@ $("pause").addEventListener("click", () => {
   setPaused(!paused);
   $("pause").blur();      // 초점이 남으면 Space(점프)가 이 버튼을 누르게 됨
 });
-$("reset").addEventListener("click", (e) => { send("reset"); e.currentTarget.blur(); });
+// 멈춘 채 처음부터 · 난이도를 바꾸면 다음 프레임이 오지 않으므로 새 판의 첫 장면을 바로 그림 (튜토리얼 동안은 늘 멈춰 있음)
+async function showFresh() {
+  if (!local || !paused) return;
+  const f = await local.exclusive(() => local.step());
+  if (f) onFrame(f);
+}
+// 멈춘 채 새 판의 첫 장면을 그리고, 그 상태에서 시작하는 상상도 미리 채워 둔다 (▶를 누르면 진행)
+async function showFirst() {
+  const first = await local.exclusive(() => local.step());
+  if (first) onFrame(first);
+  const p = local.wm && paused ? await local.preview() : null;
+  if (!p || !paused) return;
+  drawPreview(p);
+  if (first?.wm) showRewardNum(first.wm);     // 미리보기가 아니라 첫 장면의 값
+  if (p.dreamFrame && lastFrame) explorerFrame({ ...lastFrame, dream: p.dreamFrame }, lastRates);
+}
+// 튜토리얼의 시작 · 끝: 그동안 게임은 늘 정해 둔 한 자리 (sim/local_session.js STAGE). 모델을 읽어 오는 중이면 startLocal이 이어서
+let touring = false;
+function setTour(on) {
+  touring = on;
+  if (local?.setTour(on)) { send("reset"); showFirst(); }
+}
+$("reset").addEventListener("click", (e) => { send("reset"); showFresh(); e.currentTarget.blur(); });
 const SPEEDS = ["0.5", "1", "2", "4"];
 if ($("speed").tagName === "SELECT") $("speed").addEventListener("change", (e) => send("speed", e.target.value));
 else $("speed").addEventListener("click", (e) => {
@@ -703,7 +725,7 @@ else $("speed").addEventListener("click", (e) => {
   b.blur();
   send("speed", v);
 });
-$("level").addEventListener("change", (e) => send("level", e.target.value));
+$("level").addEventListener("change", (e) => { send("level", e.target.value); showFresh(); });
 $("ghost")?.addEventListener("change", (e) => send("ghost", e.target.checked));
 
 const KEYMAP = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right", " ": "space" };
@@ -720,10 +742,19 @@ for (const type of ["keydown", "keyup"]) {
   });
 }
 
+// 로딩 화면 (app.html #boot): 지금 읽는 것과 진행 막대 (part = 0 ~ 1). 다 되면 booted로 걷어 냄
+function boot(s, part) {
+  if (s) $("boot-msg").textContent = s;
+  if (part) $("boot-bar").style.width = `${part * 100}%`;
+}
+const booting = () => document.body.classList.contains("boot");
+const booted = () => { boot("", 1); document.body.classList.remove("boot"); };
+for (const type of ["keydown", "keyup"]) window.addEventListener(type, (e) => { if (booting()) e.stopImmediatePropagation(); }, true);   // 가려진 튜토리얼이 키로 넘어가지 않게
+
 async function startLocal() {
+  boot("", 0.12);
   const { LocalSession } = await import("./sim/local_session.js");
-  const status = (s) => { $("status").textContent = s; };
-  local = await LocalSession.create("data/", $("game"), status);
+  local = await LocalSession.create("data/", $("game"), boot);
   try {
     wmMap = await fetch("data/wm_map.json").then((r) => r.json());
     // 축 이름과 그릴 범위 (배경 점의 1~99% 범위 + 여백)
@@ -741,25 +772,26 @@ async function startLocal() {
   } catch (e) {
     console.warn("state map not available (web/data/wm_map.json)", e);
   }
+  if (local.setTour(touring)) local.reset();
   const msg = local.initMessage();
   onInit(msg);
   if (!msg.worldModel) $("wm-empty").textContent = "World model files not found (web/data/wm_*.onnx)";
-  // 멈춘 채로 시작: 첫 장면 하나를 그리고, 그 상태에서 시작하는 상상도 미리 채워 둔다 (▶를 누르면 진행)
-  setPaused(true);
+  setPaused(true);   // 멈춘 채로 시작
   local.run(onFrame);
-  const first = await local.exclusive(() => local.step());
-  if (first) onFrame(first);
-  const p = msg.worldModel ? await local.preview() : null;
-  if (p) {
-    drawPreview(p);
-    if (first?.wm) showRewardNum(first.wm);     // 시작 화면은 미리보기가 아니라 첫 장면의 값
-    if (p.dreamFrame && lastFrame) explorerFrame({ ...lastFrame, dream: p.dreamFrame }, lastRates);
-  }
-  status("");     // 로딩 문구만 쓰고, 실행 중에는 비움
+  boot("", 0.95);
+  await showFirst();
+  booted();
 }
 
 setupLegend();
-setupTutorial();   // 기본 화면(Q-learning)은 빈 화면에서 시작하는 단계별 튜토리얼부터 (재생 단추가 연결된 뒤에)
+// 기본 화면(Q-learning)은 빈 화면에서 시작하는 단계별 튜토리얼부터 (재생 단추가 연결된 뒤에)
+//   clip: 모델 단계에서 되풀이할 예시 게임, frame: 그 한 스텝을 그림에 (null = 진짜 게임의 마지막 스텝으로 되돌림), history: Q-table이 배우는 동안의 모습
+setupTutorial({
+  clip: () => local?.demoClip(player),
+  frame: (f) => (f ? explorerDemo(f, f.rates) : explorerDemo(lastFrame, lastRates)),
+  history: () => local?.agents.ql?.net.history(),
+  tour: setTour,
+});
 
-if (document.body.dataset.source === "local") startLocal();
+if (document.body.dataset.source === "local") startLocal().catch((e) => { console.error(e); if (booting()) boot("Could not load the page. Please reload it."); });
 else connect();
